@@ -6,16 +6,19 @@ import { THEMES, art, SOUNDS, CELS, SKINS, PALS, SETS, icon } from './goods.js';
 import { Backdrop } from './backdrop.js';
 import * as snd from './sound.js';
 
-export const VERSION = '1.6.0'; // release.py checks that this matches the release
-const NEWS = 'New blocks to find: springs, ink pots, comets and eclipses.'; // one short line, shown once on the menu after an update
+export const VERSION = '1.8.0'; // release.py checks that this matches the release
+const NEWS = 'Hints now explain the special blocks, and Undo goes back several moves.'; // one short line, shown once on the menu after an update
 const $ = i => document.getElementById(i), KEY = 'tumbleloft', app = window.TL; // TL is there only in the Android app
 const CATS = { bg: THEMES, skin: SKINS, snd: SOUNDS, pal: PALS, cel: CELS }, PRICE = { hint: 5, undo: 10, hammer: 15, swap: 5 };
 
 /* ---- saved progress ---- */
-const blank = () => ({ v: 1, best: {}, runs: {}, coins: 20, own: [], bg: 'void', dark: 1, skin: 'glaze', snd: 's-keys', pal: 'p-rainbow', cel: 'w-confetti', high: 0, told: {}, sound: true, vol: 1, signs: true, calm: false, slide: true, pts: 0, rank: 1, day: '', rec: { pop: 0, bell: 0, parcel: 0, chain: 0, days: 0 } });
+const blank = () => ({ v: 1, best: {}, runs: {}, coins: 20, own: [], bg: 'void', dark: 1, skin: 'glaze', snd: 's-keys', pal: 'p-rainbow', cel: 'w-confetti', high: 0, told: {}, sound: true, vol: 1, signs: true, calm: false, slide: true, hints: 'auto', skill: {}, lost: 0, pts: 0, rank: 1, day: '', rec: { pop: 0, bell: 0, parcel: 0, chain: 0, days: 0 } });
 let G = blank(); try { const d = JSON.parse(localStorage.getItem(KEY)); if (d && d.v === 1) { if (!d.dark) { d.dark = 1; if (d.bg === 'sky') d.bg = 'void'; } G = { ...G, ...d, rec: { ...G.rec, ...d.rec } }; if (!('pts' in d)) { G.pts = Object.keys(G.best).length * 400; for (let k = 2; G.pts >= 1000 * (k - 1) + 250 * (k - 1) * (k - 2); k++) G.rank = k; } } } catch { }
+if (!G.skill || typeof G.skill !== 'object') G.skill = {};
+for (const k of ['coins', 'pts', 'high']) if (!Number.isFinite(G[k])) G[k] = 0;
 const item = (c, id) => CATS[c].find(x => x.id === id); for (const c in CATS) if (!item(c, G[c])) G[c] = CATS[c][0].id;
 let kept = true; const save = () => { try { localStorage.setItem(KEY, JSON.stringify(G)); kept = true; } catch { kept = false; } };
+const many = (n, one, more = one + 's') => `${num(n)} ${n === 1 ? one : more}`;
 const num = n => n.toLocaleString('en-US'), still = () => G.calm || matchMedia('(prefers-reduced-motion:reduce)').matches;
 const done = () => Object.keys(G.best).length, canPlay = n => n <= done() + 3 || !!G.best[n];
 /* ranks and records, as in Tilework: every point counts toward the next rank, and each new rank pays coins */
@@ -35,7 +38,7 @@ const VARS = ['--bg', '--deep', '--well', '--line', '--soft'];
 const space = new Backdrop($('void'));
 const wallpaper = (el, t, fade, size) => { const dark = t.id === 'void'; el.style.backgroundColor = t.c[0]; el.style.backgroundImage = dark ? space.still() : art(t, fade); el.style.backgroundSize = dark ? 'cover' : size; };
 
-let L = null, sel = 0, busy = false, prev = null, tool = null, playing = false;
+let L = null, sel = 0, busy = false, past = [], tool = null, playing = false, queued = null, hinted = false;
 function dress() {
   const t = item('bg', G.bg); VARS.forEach((v, i) => document.documentElement.style.setProperty(v, t.c[i])); wallpaper(document.body, t, .55, '260px'); $('void').hidden = G.bg !== 'void';
   Object.assign(snd.set, { on: G.sound, vol: G.vol, pack: G.snd }); board.calm = still(); document.documentElement.classList.toggle('calm', G.calm); board.dress(lookNow(), t);
@@ -58,31 +61,70 @@ let pile; function scenery() { if (!pile) { pile = new Loft(11); pile.w = 5; pil
 function home() {
   playing = false; tool = null; $('hud').hidden = true; $('home').hidden = false; $('hcoins').textContent = num(G.coins); $('hstars').textContent = num(Object.values(G.best).reduce((a, b) => a + b, 0));
   const n = next(); $('play').textContent = `${G.runs[n] ? 'Continue' : 'Play'} level ${n}`; $('endless').textContent = G.runs.e ? 'Continue endless' : 'Endless'; $('hrank').textContent = G.rank; $('daily').innerHTML = `Today's loft<small>${G.day === today() ? 'Done for today' : G.runs['t' + today()] ? 'Started' : DAYPAY + ' coins'}</small>`;
-  $('kept').textContent = (kept ? 'Saved on this device' : 'Progress cannot be saved here') + '. Version ' + VERSION; board.zoom = 1; board.pitch = .5; board.show(scenery()); measure();
+  $('kept').textContent = (kept ? 'Saved on this device' : 'Progress cannot be saved here') + '. Version ' + VERSION; board.zoom = 1; board.panX = board.panY = 0; board.pitch = .5; board.show(scenery()); measure();
 }
 $('play').onclick = () => start(next()); $('endless').onclick = () => start('e'); $('daily').onclick = () => start('t');
 
 /* ---- playing ---- */
-const TIPS = { first: 'Tap a column to drop your block. Three touching in one color pop.', slide: 'Tap an arrow to slide your block in. Three touching in one color pop.', roll: 'Blocks roll down onto lower stacks and stop at anything taller.', s: 'A spring block! It shoves under the first cube it runs into and lifts the stack.', i: 'An ink pot! It turns every block it touches into its own color.', m: 'A comet! It smashes the first three blocks in its way.', d: 'An eclipse block has two colors. It pops with either one.', turn: 'Drag the loft to see around it, or use the turn buttons.', p: 'Pop blocks beside a parcel to open it.', b: 'Bells ring when they reach the floor. Clear the blocks under them.', w: 'Pop beside a wrapped block to free it.', x: 'A popper! It clears the color blocks all around it.', r: 'A rainbow! It pops every color it touches.', e: 'Keep the loft from filling up. New blocks keep arriving, faster and faster.' };
+const TIPS = { first: 'Tap a column to drop your block. Three touching in one color pop.', slide: 'Tap an arrow to slide your block in. Three touching in one color pop.', push: 'If the edge is taken, your block pushes the row back. With no room to push, it squeezes in underneath.', s: 'A spring block! It shoves under the first cube it runs into and lifts the stack.', i: 'An ink pot! It turns every block it touches into its own color.', m: 'A comet! It smashes the first three blocks in its way.', d: 'An eclipse block has two colors. It pops with either one.', turn: 'Drag the loft to see around it, or use the turn buttons.', p: 'Pop blocks beside a parcel to open it.', b: 'Bells ring when they reach the floor. Clear the blocks under them.', w: 'Pop beside a wrapped block to free it.', x: 'A popper! It clears the color blocks all around it.', r: 'A rainbow! It pops every color it touches.', e: 'Keep the loft from filling up. New blocks keep arriving, faster and faster.' };
 let sayT; function say(t, ms = 3200) { $('say').textContent = t; $('say').classList.add('on'); clearTimeout(sayT); sayT = setTimeout(() => $('say').classList.remove('on'), ms); }
-const tip = k => { if (G.told[k]) return false; G.told[k] = 1; say(TIPS[k], 6500); return true; };
+const DROPTIPS = { s: 'A spring block! It slips under the top block of a column and lifts it.', m: 'A comet! It smashes the top three blocks of a column.' };
+const tip = k => { if (KINDS[k] && G.hints !== 'off') return false; if (G.told[k]) return false; G.told[k] = 1; say(!L.slide && DROPTIPS[k] || TIPS[k], 6500); return true; };
 function start(n, fresh) {
   if (busy) return; const day = n === 't', key = today(), id = day ? 't' + key : String(n); let base = n > 300 ? 201 + (n - 301) % 100 : n, turn = 0;
   if (day) { let h = 7; for (const c of key) h = (h * 31 + c.charCodeAt(0)) >>> 0; base = 25 + h % 90; turn = 1 + h % 3; for (const k in G.runs) if (k[0] === 't' && k !== id) delete G.runs[k]; }
-  if (!fresh && G.runs[id]) L = Loft.load(G.runs[id]); else { const seed = 1 + Math.floor(Math.random() * 1e9); if (n === 'e') L = Loft.endless(seed); else { L = Loft.level(day ? base : n, (G.slide ? SLIDE_DROPS : DROPS)[base - 1], (G.slide ? SLIDE_ALT : ALT)[base - 1]); if (day) { L.mirror(turn); L.daily = key; } L.r = rng(seed); L.n = n; } L.slide = G.slide; }
+  let old = null; if (!fresh && G.runs[id]) try { old = Loft.load(G.runs[id]); old.ways(old.hand[0]); old.won(); } catch { old = null; delete G.runs[id]; }
+  if (old) L = old; else { const seed = 1 + Math.floor(Math.random() * 1e9); if (n === 'e') L = Loft.endless(seed); else { L = Loft.level(day ? base : n, (G.slide ? SLIDE_DROPS : DROPS)[base - 1], (G.slide ? SLIDE_ALT : ALT)[base - 1]); if (day) { L.mirror(turn); L.daily = key; } L.r = rng(seed); L.n = n; } L.slide = G.slide; }
   $('news').hidden = true; L.slide = G.slide; // a level already begun follows the chosen play style too
-  L.film = true; L.id = id; prev = null; sel = Math.max(0, L.hand.findIndex(Boolean)); tool = null; playing = true; $('home').hidden = true; $('hud').hidden = false; $('say').classList.remove('on');
-  $('lvt').textContent = L.endless ? 'endless score' : day ? "today's score" : `level ${n}, score`; $('again').hidden = L.endless; calmAgain(); $('left').hidden = L.endless; board.zoom = 1; board.pitch = .8; board.yaw = Math.PI / 4; hud(); board.show(L); measure();
-  if (L.slide && tip('slide')) ; else if (['s', 'i', 'm'].some(k => L.hand.some(b => b?.k === k) && tip(k))) ; else if (L.slide && tip('roll')) ; else if (L.endless) tip('e'); else if (!(!L.slide && tip('first')) && !(n !== 1 && tip('turn'))) for (const k of ['p', 'b', 'w', 'd']) if (L.cols.some(c => c && c.s.some(b => b.k === k)) && tip(k)) break;
+  L.film = true; L.id = id; past = []; queued = null; hinted = false; sel = Math.max(0, L.hand.findIndex(Boolean)); tool = null; playing = true; $('home').hidden = true; $('hud').hidden = false; $('say').classList.remove('on');
+  $('lvt').textContent = L.endless ? 'endless score' : day ? "today's score" : `level ${n}, score`; calmAgain(); $('left').hidden = L.endless; board.yaw = Math.PI / 4; level(); hud(); board.show(L); measure();
+  if (L.slide && tip('slide')) ; else if (['s', 'i', 'm'].some(k => L.hand.some(b => b?.k === k) && tip(k))) ; else if (L.slide && tip('push')) ; else if (L.endless) tip('e'); else if (!(!L.slide && tip('first')) && !(n !== 1 && tip('turn'))) for (const k of ['p', 'b', 'w', 'd']) if (L.cols.some(c => c && c.s.some(b => b.k === k)) && tip(k)) break;
   if (L.over()) finish();
 }
-function hud(goals = L.goals) {
-  $('score').textContent = num(L.score); $('leftn').textContent = L.left; $('left').classList.toggle('low', !L.endless && L.left <= 3); $('goals').hidden = L.endless;
+/* the view as a level starts. The button to get back to it shows only once the view has been zoomed or moved */
+/* ---- hints for special blocks. In the 'auto' setting a block's hint goes once it has been used well LEARNED times,
+   and every hint is back while the player is losing (two losses in a row) ---- */
+const LEARNED = 4, KINDS = {
+  p: ['Parcel', 'Pop beside it to open it', 'Opens when a block beside it pops. A dark ribbon means it takes two pops.'],
+  b: ['Bell', 'Bring it down to the floor', 'Rings and leaves when it reaches the floor, so clear the blocks under it. Nothing can break it.'],
+  w: ['Wrapped block', 'Pop beside it to free it', 'Cannot match until a block beside it pops. Then it is an ordinary block.'],
+  d: ['Eclipse', 'Matches either of its colors', 'Has two colors and pops with either one. It counts toward the goal for both.'],
+  s: ['Spring', 'Goes under a stack and lifts it', 'Goes in under the first stack it runs into and lifts it. A stack at full height cannot be lifted.'],
+  i: ['Ink pot', 'Colors every block it touches', 'Turns every color block it touches into its own color, then stays as an ordinary block.'],
+  m: ['Comet', 'Smashes 3 blocks in its row', 'Flies level with the top of the first stack and smashes the first three blocks it meets. Bells are safe.'],
+  x: ['Popper', 'Clears the color blocks around it', 'Clears the color blocks all around where it lands. You get one for popping 5 or more in a turn.'],
+  r: ['Rainbow', 'Pops every color it touches', 'Pops each touching block and everything of that color joined to it. You get one for popping 8 or more in a turn.']
+}, DROPPED = { s: ['Goes under the top block and lifts it', 'Slips in under the top block of a column and lifts it.'], m: ['Smashes the top 3 blocks of a column', 'Smashes the top three blocks of a column. Bells are safe.'] };
+const about = (k, long) => !G.slide && DROPPED[k] ? DROPPED[k][+!!long] : KINDS[k][long ? 2 : 1], sample = k => face([{ k, c: k === 'i' ? 1 : 0, c2: 1, hp: 1 }]);
+const knows = k => (G.skill[k] || 0) >= LEARNED, wants = k => G.hints === 'on' || G.hints === 'auto' && (G.lost >= 2 || !knows(k));
+function bar() {
+  const held = L.hand.map(b => b?.k), mine = held[sel], ks = [];
+  if (KINDS[mine]) ks.push(mine); for (const k of held) if (KINDS[k] && !G.skill[k]) ks.push(k); for (const k of ['p', 'b', 'w', 'd']) if (L.cols.some(c => c && c.s.some(b => b.k === k))) ks.push(k);
+  const show = [...new Set(ks)].filter(wants).slice(0, 3); $('bar').hidden = !show.length; const id = show.join('') + G.slide; if (bar.id === id) return; bar.id = id;
+  $('bars').innerHTML = show.map(k => `<span><img alt="" src="${sample(k)}"><b>${KINDS[k][0]}</b> ${about(k)}</span>`).join('');
+}
+/* counts what each special block achieved this turn */
+function learn(before, steps) {
+  const good = {}; let used = null; for (const s of steps) {
+    if (s.t === 'land' && s.push && s.path && s.kind === 's') good.s = 1; if (s.t === 'comet') good.m = 1; if (s.t === 'ink' && s.ids.length) good.i = 1; if (s.t === 'fall' && s.bells.length) good.b = 1;
+    if (s.t === 'pop') { if (s.special && s.gone.length > 2) good[s.special] = 1; for (const id of [...s.gone, ...s.hits]) { const k = before.get(id); if ('pwd'.includes(k || '-')) good[k] = 1; } }
+  }
+  for (const k in good) G.skill[k] = Math.min(99, (G.skill[k] || 0) + 1);
+}
+$('barx').onclick = () => { G.hints = 'off'; save(); bar(); say('Block hints are off. The ? button still explains every block.', 4500); };
+$('guide').onclick = $('o-guide').onclick = () => { $('glist').innerHTML = Object.keys(KINDS).map(k => `<li><img alt="" src="${sample(k)}"><div><b>${KINDS[k][0]}</b>${about(k, true)}</div></li>`).join(''); $('guided').showModal(); $('guided').scrollTop = 0; };
+
+function level() { board.zoom = 1; board.panX = board.panY = 0; board.pitch = .8; board.dirty = true; $('see').hidden = true; }
+const moved = () => { $('see').hidden = Math.abs(board.zoom - 1) < .04 && Math.hypot(board.panX, board.panY) < 12; };
+$('see').onclick = level;
+function hud(goals = L.goals) { bar();
+  $('score').textContent = num(L.score); leftNow(); $('left').classList.toggle('low', !L.endless && L.left <= 3); $('goals').hidden = L.endless;
   const was = [...$('goals').children].map(e => e.dataset.n);
   $('goals').innerHTML = goals.map((g, i) => `<div class="goal${g.n <= 0 ? ' done' : was[i] !== undefined && +was[i] !== g.n ? ' hit' : ''}" data-n="${g.n}"><img alt="${{ c: 'blocks like this', p: 'parcels', b: 'bells' }[g.k]}" src="${face([{ k: g.k, c: g.c || 0, hp: 1 }])}">${g.n > 0 ? g.n : '✓'}</div>`).join('');
   $('hand').innerHTML = L.hand.map((b, i) => `<button data-h="${i}" aria-pressed="${i === sel}" aria-label="Block ${i + 1}${b ? { s: ', spring', i: ', ink pot', m: ', comet', x: ', popper', r: ', rainbow' }[b.k] || '' : ''}">${b ? `<img alt="" src="${face([b])}">` : ''}</button>`).join('');
-  $('tools').querySelectorAll('button').forEach(b => { const t = b.dataset.tool; b.disabled = G.coins < PRICE[t] || t === 'undo' && !prev; b.setAttribute('aria-pressed', tool === t); }); $('tools').querySelector('[data-tool=undo]').disabled ||= !prev;
+  $('tools').querySelectorAll('button').forEach(b => { const t = b.dataset.tool; b.disabled = G.coins < PRICE[t] || t === 'undo' && !past.length; b.setAttribute('aria-pressed', tool === t); }); 
 }
+function leftNow() { $('leftn').textContent = L.left; $('rate').innerHTML = L.endless ? '' : pip(L.left ? stars(L) : 0); }
 function float(text, at) { const [x, y] = board.screen(...at), e = document.createElement('div'); e.className = 'pts'; e.textContent = text; document.body.append(e); const X = Math.max(8, Math.min(innerWidth - e.offsetWidth - 8, x - e.offsetWidth / 2)); e.animate([{ transform: `translate(${X}px,${y - 20}px) scale(.6)`, opacity: 0 }, { transform: `translate(${X}px,${y - 46}px) scale(1.1)`, opacity: 1, offset: .25 }, { transform: `translate(${X}px,${y - 92}px)`, opacity: 0 }], { duration: 1000, easing: 'ease-out' }).onfinish = () => e.remove(); }
 const tell = (k, s) => {
   if (k === 'land') snd.tap('down', 1); else if (k === 'comet') snd.key('whoosh'); else if (k === 'ink') snd.key('splash'); else if (k === 'bell') { G.rec.bell += s.bells.length; snd.key('bell'); }
@@ -90,46 +132,52 @@ const tell = (k, s) => {
 };
 const keep = () => { const o = L.save(); delete o.film; G.runs[L.id] = o; save(); };
 async function move(f) { // one turn: play it, act it out, then see where things stand
-  const was = L.save(), boxes = o => o.goals.find(g => g.k === 'p')?.n || 0, b0 = boxes(L), steps = f(); if (!steps) return false; G.rec.parcel += b0 - boxes(L); busy = true; board.aim(null); board.hint(null); prev = was; tool = null; if (L.won()) delete G.runs[L.id]; else keep(); $('leftn').textContent = L.left;
-  try { await board.act(steps, tell); } finally { busy = false; } if (!L.hand[sel]) sel = L.hand.findIndex(Boolean); hud(); for (const k of ['x', 'r', 's', 'i', 'm']) if (L.hand.some(b => b?.k === k)) tip(k);
-  if (L.won() || L.over()) finish(); return true;
+  const was = L.save(), boxes = o => o.goals.find(g => g.k === 'p')?.n || 0, b0 = boxes(L), before = new Map(L.cols.flatMap(c => c ? c.s.map(q => [q.id, q.k]) : [])), steps = f(); if (!steps) return false; learn(before, steps); G.rec.parcel += b0 - boxes(L); busy = true; hinted = false; board.aim(null); board.hint(null); past.push(was); if (past.length > 12) past.shift(); tool = null; if (!L.won()) keep(); leftNow();
+  try { await board.act(steps, tell); } finally { busy = false; } if (!L.hand[sel]) sel = L.hand.findIndex(Boolean); hud(); ['x', 'r', 's', 'i', 'm'].some(k => L.hand.some(b => b?.k === k) && tip(k));
+  if (L.won() || L.over()) { finish(); return true; }
+  // a tap made while things were still moving counts now
+  const q = queued; queued = null; if (q && playing && performance.now() - q.t < 4000) place(wayAt(q.x, q.y)); return true;
 }
 function place(v) { // v is a move from wayAt
   if (busy || !v) return; if (v.no) { snd.key('no'); return say(L.slide ? 'No row leads there now. Try an arrow at the edge.' : 'That column is full.', 2200); }
   move(() => L.drop(sel, v.i, v.lane));
 }
 function finish() {
-  board.aim(null); const e = $('end'), b = (t, f, go) => { const x = document.createElement('button'); x.className = 'btn' + (go ? ' go' : ''); x.textContent = t; x.onclick = () => { e.close(); f(); }; return x; };
+  // the screen is held until the window is up, so nothing can be played or counted twice
+  busy = true; queued = null; board.aim(null); const up1 = ms => setTimeout(() => { busy = false; e.showModal(); }, ms), e = $('end'), b = (t, f, go) => { const x = document.createElement('button'); x.className = 'btn' + (go ? ' go' : ''); x.textContent = t; x.onclick = () => { e.close(); f(); }; return x; };
   $('est').innerHTML = '';
+  if (L.won()) { delete G.runs[L.id]; G.lost = 0; } else if (!L.endless) G.lost++;
   if (L.won() && L.daily) {
-    const first = G.day !== L.daily && L.daily === today(), st = stars(L), pay = first ? DAYPAY : 3; if (first) { G.day = L.daily; G.rec.days++; } G.coins += pay; const up = earnPoints(L.score); save(); snd.key('win'); celebrate(G.cel);
-    $('et').textContent = "Today's loft is done"; $('est').innerHTML = pip(st); $('ep').textContent = `${num(L.score)} points with ${L.left} blocks to spare. You earned ${pay} coins.${up} A new loft comes tomorrow.`; $('eb').replaceChildren(b('Play it again', () => start('t', true)), b('Menu', home, true)); return setTimeout(() => e.showModal(), still() ? 200 : 1300);
+    const first = G.day !== L.daily, st = stars(L), pay = first ? DAYPAY : 3; if (first) { G.day = L.daily; G.rec.days++; } G.coins += pay; const up = earnPoints(L.score); save(); snd.key('win'); celebrate(G.cel);
+    $('et').textContent = "Today's loft is done"; $('est').innerHTML = pip(st); $('ep').textContent = `${num(L.score)} points with ${many(L.left, 'block')} to spare. You earned ${pay} coins.${up} A new loft comes tomorrow.`; $('eb').replaceChildren(b('Play it again', () => start('t', true)), b('Menu', home, true)); return up1(still() ? 200 : 1300);
   }
   if (L.won()) {
     const n = L.n, st = stars(L), old = G.best[n] || 0, pay = old ? Math.max(3, (st - old) * 10) : 20 + st * 10; G.coins += pay; G.best[n] = Math.max(old, st); const up = earnPoints(L.score); save(); snd.key('win'); celebrate(G.cel);
-    $('et').textContent = `Level ${n} complete`; $('est').innerHTML = pip(st); $('ep').textContent = `${num(L.score)} points with ${L.left} blocks to spare. You earned ${pay} coins.${up} You have ${num(G.coins)}.`;
-    $('eb').replaceChildren(b('Menu', home), b('Replay', () => start(n, true)), b(`Level ${n + 1}`, () => start(n + 1), true)); return setTimeout(() => e.showModal(), still() ? 200 : 1300);
+    $('et').textContent = `Level ${n} complete`; $('est').innerHTML = pip(st); $('ep').textContent = `${num(L.score)} points with ${many(L.left, 'block')} to spare. You earned ${pay} coins.${up} You have ${num(G.coins)}.`;
+    $('eb').replaceChildren(b('Menu', home), b('Replay', () => start(n, true)), b(`Level ${n + 1}`, () => start(n + 1), true)); return up1(still() ? 200 : 1300);
   }
   snd.key('lose');
   if (L.endless) {
     const pay = Math.min(500, Math.floor(L.score / 60)), best = L.score > G.high; G.coins += pay; G.high = Math.max(G.high, L.score); delete G.runs.e; const up = earnPoints(Math.floor(L.score / 4)); save();
-    $('et').textContent = best ? 'New best score' : 'The loft is full'; $('ep').textContent = `${num(L.score)} points with ${L.drops} blocks. Best: ${num(G.high)}. You earned ${pay} coins.${up}`; $('eb').replaceChildren(b('Menu', home), b('Play again', () => start('e', true), true)); return setTimeout(() => e.showModal(), 500);
+    $('et').textContent = best ? 'New best score' : L.stuck() ? 'The loft is full' : 'Game ended'; $('ep').textContent = `${num(L.score)} points with ${many(L.drops, 'block')}. Best: ${num(G.high)}. You earned ${pay} coins.${up}`; $('eb').replaceChildren(b('Menu', home), b('Play again', () => start('e', true), true)); return up1(500);
   }
   const full = L.stuck(), n = L.n, buttons = [b('Menu', () => { delete G.runs[L.id]; save(); home(); }), b('Try again', () => start(n, true), G.coins < 25)];
-  if (!full) { const x = b('5 more blocks, 25 coins', () => { G.coins -= 25; L.left += 5; prev = null; keep(); hud(); }, true); x.disabled = G.coins < 25; buttons.push(x); }
-  else if (prev) { const x = b('Undo, 10 coins', () => useUndo(), true); x.disabled = G.coins < 10; buttons.push(x); }
-  $('et').textContent = full ? 'No row is open' : 'Out of blocks'; const to = L.goals.filter(g => g.n > 0).reduce((a, g) => a + g.n, 0);
-  $('ep').textContent = `${to} ${to === 1 ? 'thing' : 'things'} left to clear. You have ${num(G.coins)} coins.`; $('eb').replaceChildren(...buttons); setTimeout(() => e.showModal(), 500);
+  if (!full) { const x = b('5 more blocks, 25 coins', () => { G.coins -= 25; L.left += 5; past = []; keep(); hud(); }, true); x.disabled = G.coins < 25; buttons.push(x); }
+  else if (past.length) { const x = b('Undo, 10 coins', () => useUndo(), true); x.disabled = G.coins < 10; buttons.push(x); }
+  $('et').textContent = full ? 'No row is open' : 'Out of blocks'; const to = L.goals.filter(g => g.n > 0).map(g => g.k === 'c' ? many(g.n, 'block') + ' in the goal color' : many(g.n, g.k === 'p' ? 'parcel' : 'bell')).join(' and ');
+  $('ep').textContent = `Still to go: ${to}. You have ${num(G.coins)} coins.`; $('eb').replaceChildren(...buttons); up1(500);
 }
-$('end').addEventListener('cancel', e => e.preventDefault());
+/* Back or Escape on the results goes to the menu */
+const leaveEnd = () => $('eb').querySelectorAll('button').forEach(b => { if (b.textContent === 'Menu') b.click(); });
+$('end').addEventListener('cancel', e => { e.preventDefault(); leaveEnd(); });
 
 /* ---- paid help ---- */
-function useUndo() { G.coins -= PRICE.undo; L = Loft.load(prev); L.film = true; prev = null; board.show(L); keep(); hud(); }
+function useUndo() { G.coins -= PRICE.undo; L = Loft.load(past.pop()); L.film = true; hinted = false; if (!L.hand[sel]) sel = 0; board.show(L); keep(); hud(); }
 $('tools').onclick = async e => {
   const t = e.target.closest('button')?.dataset.tool; if (!t || busy || G.coins < PRICE[t]) return; snd.key();
-  if (t === 'hint') { const b = L.best(); if (!b) return; G.coins -= 5; save(); sel = b.h; hud(); board.hint(b, L.hand[b.h]); say(b.push ? 'This one shoves in underneath. Start it from a yellow arrow.' : b.hit ? 'Send the comet through these blocks.' : L.slide ? 'Slide this block in from a yellow arrow.' : 'Drop this block on the yellow square.', 3500); }
-  else if (t === 'undo' && prev) useUndo();
-  else if (t === 'swap') { G.coins -= 5; L.redeal(); prev = null; keep(); hud(); }
+  if (t === 'hint') { const b = hinted || L.best(); if (!b) return; if (!hinted) { G.coins -= 5; save(); } tool = null; sel = b.h; hud(); hinted = b; board.hint(b, L.hand[b.h]); say(b.push ? 'This one goes in underneath. Start it from the yellow arrow.' : b.move ? 'Push this block in from the yellow arrow.' : b.hit ? 'Send the comet through these blocks.' : L.slide ? 'Slide this block in from a yellow arrow.' : 'Drop this block on the yellow square.', 3500); }
+  else if (t === 'undo' && past.length) useUndo();
+  else if (t === 'swap') { if (!L.hand.some(b => b.k === 'c')) return say('Your blocks are all special. Use one first.', 2500); G.coins -= 5; past.push(L.save()); L.redeal(); hinted = false; board.hint(null); keep(); hud(); }
   else if (t === 'hammer') { tool = tool ? null : t; hud(); if (tool) say('Tap any block to remove it. Bells are too tough.', 4000); }
 };
 const smash = async d => { if (!d?.id) return; const got = await move(() => { const s = L.hammer(d.col, d.y); if (s) G.coins -= 15; return s; }); if (!got) { snd.key('no'); say('Bells are too tough for the hammer.', 2000); } };
@@ -142,15 +190,15 @@ gl.onpointerdown = e => { if (!playing) return; gl.setPointerCapture?.(e.pointer
 gl.onpointermove = e => {
   if (!playing) return; const p = P.get(e.pointerId); if (!p) { if (e.pointerType === 'mouse' && !busy && !tool && !P.size) hover(e); return; }
   const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY;
-  if (P.size === 2) { const [a, b] = [...P.values()], d = Math.hypot(a.x - b.x, a.y - b.y); if (pinch) { board.zoom = Math.max(.7, Math.min(2.2, board.zoom * d / pinch)); board.dirty = true; } pinch = d; return; }
+  if (P.size === 2) { const [a, b] = [...P.values()], d = Math.hypot(a.x - b.x, a.y - b.y); board.pan(dx / 2, dy / 2); if (pinch) { board.zoom = Math.max(.7, Math.min(2.2, board.zoom * d / pinch)); board.dirty = true; } pinch = d; moved(); return; }
   if (!turned && Math.hypot(p.x - p.x0, p.y - p.y0) > 14) { turned = true; board.aim(null); } if (turned) board.turn(dx, dy);
 };
 let over; function hover(e) { const v = wayAt(e.clientX, e.clientY); if (over === undefined || !sameWay(v, over)) { over = v; aimAt(v); } }
-const up = e => { const p = P.get(e.pointerId); P.delete(e.pointerId); if (!p || !playing) return; pinch = 0; if (turned || P.size || e.type === 'pointercancel') return board.aim(null); if (busy) return; if (tool) return smash(board.pick(e.clientX, e.clientY)); const v = wayAt(e.clientX, e.clientY); board.aim(null); over = undefined; place(v); };
+const up = e => { const p = P.get(e.pointerId); P.delete(e.pointerId); if (!p || !playing) return; pinch = 0; if (turned || P.size || e.type === 'pointercancel') return board.aim(null); if (busy) { queued = { x: e.clientX, y: e.clientY, t: performance.now() }; return; } if (tool) return smash(board.pick(e.clientX, e.clientY)); const v = wayAt(e.clientX, e.clientY); board.aim(null); over = undefined; place(v); };
 gl.onpointerup = gl.onpointercancel = up; gl.onpointerleave = () => { if (!P.size && playing) board.aim(null); over = undefined; };
-gl.addEventListener('wheel', e => { if (playing) { board.zoom = Math.max(.7, Math.min(2.2, board.zoom * (1 - e.deltaY * .001))); board.dirty = true; } }, { passive: true });
-const choose = i => { if (busy || !L.hand[i]) return; sel = i; over = undefined; board.hint(null); tool = null; snd.tap('up'); $('hand').querySelectorAll('button').forEach((b, k) => b.setAttribute('aria-pressed', k === i)); $('tools').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', false)); };
-$('hand').onpointerdown = e => { const b = e.target.closest('button'); if (!b || busy) return; $('hand').setPointerCapture(e.pointerId); choose(+b.dataset.h); pull = { x: e.clientX, y: e.clientY, on: false }; };
+gl.addEventListener('wheel', e => { if (playing) { board.zoom = Math.max(.7, Math.min(2.2, board.zoom * (1 - e.deltaY * .001))); board.dirty = true; moved(); } }, { passive: true });
+const choose = i => { if (!L.hand[i]) return; sel = i; over = undefined; if (!busy) board.hint(null); tool = null; snd.tap('up'); $('hand').querySelectorAll('button').forEach((b, k) => b.setAttribute('aria-pressed', k === i)); if (!busy) bar(); $('tools').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', false)); };
+$('hand').onpointerdown = e => { const b = e.target.closest('button'); if (!b) return; $('hand').setPointerCapture(e.pointerId); choose(+b.dataset.h); pull = { x: e.clientX, y: e.clientY, on: false }; };
 $('hand').onpointermove = e => { if (!pull || busy) return; if (!pull.on && Math.hypot(e.clientX - pull.x, e.clientY - pull.y) < 24) return; pull.on = true; const lift = e.pointerType === 'mouse' ? 0 : 44, v = wayAt(e.clientX, e.clientY - lift); if (!sameWay(v, pull.v)) { pull.v = v; aimAt(v); } };
 $('hand').onpointerup = () => { const q = pull; pull = null; if (q?.on) { board.aim(null); place(q.v); } }; $('hand').onpointercancel = () => { pull = null; board.aim(null); };
 $('hand').onclick = e => { const b = e.target.closest('button'); if (b && e.detail === 0) choose(+b.dataset.h); };
@@ -158,8 +206,8 @@ $('tl').onclick = () => board.spin(-1); $('tr').onclick = () => board.spin(1); $
 addEventListener('keydown', e => { if (!playing || document.querySelector('dialog[open]')) return; if ('123'.includes(e.key)) choose(+e.key - 1); else if (e.key === 'ArrowLeft') board.spin(-1); else if (e.key === 'ArrowRight') board.spin(1); });
 
 /* ---- start over: two taps, so it never happens by accident ---- */
-let sure = 0; function calmAgain() { sure = 0; $('again').textContent = 'Restart'; }
-$('again').onclick = () => { if (busy) return; if (!sure) { sure = setTimeout(calmAgain, 2500); $('again').textContent = 'Sure?'; return; } clearTimeout(sure); start(L.daily ? 't' : L.n, true); };
+let sure = 0; function calmAgain() { sure = 0; $('again').textContent = L.endless ? 'End' : 'Restart'; }
+$('again').onclick = () => { if (busy) return; if (!sure) { sure = setTimeout(calmAgain, 2500); $('again').textContent = 'Sure?'; return; } clearTimeout(sure); if (L.endless) { calmAgain(); return finish(); } start(L.daily ? 't' : L.n, true); };
 
 /* ---- records ---- */
 $('recs').onclick = () => {
@@ -239,10 +287,10 @@ function celebrate(id, stage) {
 
 /* ---- settings ---- */
 const VOL = [[.45, 'Quiet'], [1, 'Normal'], [1.8, 'Loud']], yes = b => b ? 'On' : 'Off';
-function settings() { $('o-sound').textContent = yes(G.sound); $('o-vol').textContent = (VOL.find(v => v[0] === G.vol) || VOL[1])[1]; $('o-signs').textContent = yes(G.signs); $('o-calm').textContent = yes(G.calm); $('o-style').textContent = G.slide ? 'Slide in' : 'Drop in'; }
+function settings() { $('o-sound').textContent = yes(G.sound); $('o-vol').textContent = (VOL.find(v => v[0] === G.vol) || VOL[1])[1]; $('o-signs').textContent = yes(G.signs); $('o-calm').textContent = yes(G.calm); $('o-hints').textContent = { auto: 'When needed', on: 'Always', off: 'Off' }[G.hints] || 'When needed'; $('o-style').textContent = G.slide ? 'Slide in' : 'Drop in'; }
 $('opts').onclick = () => { settings(); if (app) { $('link').value = app.link(); $('lmsg').textContent = !$('newver').hidden ? 'An update is ready on the main menu.' : $('link').value ? '' : 'No link yet. The game works fine without one.'; } $('setd').showModal(); $('setd').scrollTop = 0; };
 const flip = f => () => { f(); save(); dress(); settings(); snd.tap('down'); };
-$('o-sound').onclick = flip(() => G.sound = !G.sound); $('o-vol').onclick = flip(() => G.vol = VOL[(VOL.findIndex(v => v[0] === G.vol) + 1) % 3][0]); $('o-style').onclick = flip(() => G.slide = !G.slide); $('o-signs').onclick = flip(() => G.signs = !G.signs); $('o-calm').onclick = flip(() => G.calm = !G.calm);
+$('o-sound').onclick = flip(() => G.sound = !G.sound); $('o-vol').onclick = flip(() => G.vol = VOL[(VOL.findIndex(v => v[0] === G.vol) + 1) % 3][0]); $('o-style').onclick = flip(() => G.slide = !G.slide); $('o-hints').onclick = flip(() => { G.hints = { auto: 'on', on: 'off', off: 'auto' }[G.hints] || 'auto'; if (G.hints === 'auto') G.skill = {}; }); $('o-signs').onclick = flip(() => G.signs = !G.signs); $('o-calm').onclick = flip(() => G.calm = !G.calm);
 
 /* ---- updates, in the Android app only. The app downloads and checks them; this is just the buttons ---- */
 if (app) {
@@ -253,12 +301,13 @@ if (app) {
   $('newver').onclick = () => { save(); $('newver').textContent = 'Updating'; location.href = 'apply-update'; };
 }
 /* the tablet's Back button: closes what is open, then the level, then the game */
-window.goBack = () => { const d = [...document.querySelectorAll('dialog[open]')].pop(); if (d) { if (d.id !== 'end') d.close(); return true; } if (playing) { if (!busy) home(); return true; } return false; };
+window.goBack = () => { const d = [...document.querySelectorAll('dialog[open]')].pop(); if (d) { if (d.id === 'end') leaveEnd(); else d.close(); return true; } if (playing) { if (!busy) home(); return true; } return false; };
 
 document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => b.closest('dialog').close()); $('store').addEventListener('close', () => { if ($('store').contains($('fx'))) $('fx').remove(); });
 addEventListener('click', e => { if (e.target.closest('button:not([data-tool],[data-h],[data-try],[data-id])')) snd.key(); }, true); addEventListener('pointerup', () => snd.wake());
 addEventListener('resize', () => measure()); document.addEventListener('visibilitychange', () => { if (document.hidden) { snd.hush(); save(); } });
-gl.addEventListener('webglcontextrestored', () => { board.dirty = true; });
+gl.addEventListener('webglcontextrestored', () => { board.dirty = board.stale = true; });
+matchMedia('(prefers-reduced-motion:reduce)').addEventListener?.('change', () => { board.calm = still(); });
 window.__t = { get G() { return G; }, set G(v) { G = v; }, get L() { return L; }, get busy() { return busy; }, board, start, home, place: (i, lane = -1, h = sel) => { sel = h; const b = L.hand[h]; place(L.ways(b).find(v => v.i === i && v.lane === lane) || L.wayTo(i, undefined, b) || L.ways(b)[0]); }, dress, save, face, buy, finish };
 /* after an update, says so once on the menu until it is tapped or a game is started */
 if (G.ver !== VERSION) { if (G.ver || Object.keys(G.best).length || Object.keys(G.runs).length) { $('news').textContent = `Updated to ${VERSION}. ${NEWS}`; $('news').hidden = false; } G.ver = VERSION; save(); }

@@ -103,17 +103,23 @@ export class Loft {
 
   can(i) { const c = this.cols[i]; return !!c && c.b + c.s.length < TOP; }
   /* slide style: a lane is one row seen from one edge. Lanes 0 to w-1 enter from the left, then right, back and front.
-     A block rides in over the edge column, rolls on over level or lower ground, and stops at anything taller, a gap or the far edge.
+     A block comes in at floor level. If the edge tile is free it runs on, down steps too, until it meets a stack, a higher step, a gap or the far edge.
+     If the edge tile is taken it pushes: that stack and those right behind it move back one tile, as long as a free tile follows, level or lower.
+     With no room to push, it squeezes in underneath the edge stack and lifts it.
      A spring block instead shoves in under the first cube it runs into, at the edge too, and lifts everything above.
      A comet flies level with the top of the edge stack and smashes the first three blocks it meets, bells excepted.
-     A way is one possible move: {lane, p: places passed, i: column, y: height it ends at, push, hit: blocks a comet smashes} */
+     A way is one possible move: {lane, p: places passed, i: column, y: height it ends at, push: goes underneath, move: columns pushed back, to: free tile they move into, hit: blocks a comet smashes} */
   way(lane, b) {
     const w = this.w, side = Math.floor(lane / w), k = lane % w, cell = n => side === 0 ? k * w + n : side === 1 ? k * w + w - 1 - n : side === 2 ? n * w + k : (w - 1 - n) * w + k, top = i => this.cols[i].b + this.cols[i].s.length;
     const under = (i, y) => !!b && b.k === 's' && !!this.at(i, y) && this.can(i);
     let n = 0; while (n < w && !this.cols[cell(n)]) n++;
     if (n < w && b && b.k === 'm') { const y = Math.max(this.cols[cell(n)].b, top(cell(n)) - 1), hit = []; for (; n < w && hit.length < 3; n++) { const q = this.at2(cell(n), y); if (q && q.k !== 'b') hit.push([cell(n), y]); } return hit.length ? { lane, i: hit[hit.length - 1][0], y, push: false, hit } : null; }
-    if (n === w || !this.can(cell(n))) return null;
-    const e = cell(n), p = []; let push = under(e, this.cols[e].b); p.push([e, push ? this.cols[e].b : top(e)]);
+    if (n === w) return null;
+    const e = cell(n), p = [[e, this.cols[e].b]]; let push = false;
+    if (this.cols[e].s.length) {
+      if (b?.k !== 's') { const move = [e]; for (let q = n + 1; q < w; q++) { const i = cell(q), c = this.cols[i]; if (!c || c.b > this.cols[move[move.length - 1]].b) break; if (!c.s.length) return { lane, p, i: e, y: p[0][1], push: false, move, to: i }; move.push(i); } }
+      return this.can(e) ? { lane, p, i: e, y: p[0][1], push: true } : null;
+    }
     for (n++; n < w && !push; n++) { const i = cell(n), y = p[p.length - 1][1]; if (!this.cols[i]) break; if (top(i) > y) { if (under(i, y)) { push = true; p.push([i, y]); } break; } p.push([i, top(i)]); }
     const [i, y] = p[p.length - 1]; return { lane, p, i, y, push };
   }
@@ -146,15 +152,17 @@ export class Loft {
     const b = this.hand[h]; if (!b) return null; const v = this.ways(b).find(v => v.lane === lane && v.i === i) || this.wayTo(i, undefined, b); if (!v) return null;
     if (b.k === 'm') return this.comet(h, b, v);
     const c = this.cols[v.i], y = v.y, steps = [];
+    if (v.move) { let t = v.to; for (const m of v.move.slice().reverse()) { this.cols[t].s = this.cols[m].s; t = m; } c.s = []; }
     c.s.splice(y - c.b, 0, b); this.hand[h] = null; this.drops++; if (this.left !== null && !this.endless) this.left--;
-    steps.push({ t: 'land', id: b.id, snap: this.snap(), path: v.p, lane: v.lane, push: v.push });
+    steps.push({ t: 'land', id: b.id, snap: this.snap(), path: v.p, lane: v.lane, push: v.push, kind: b.k });
     if (b.k === 's') b.k = 'c'; // its work is done: from here on it is an ordinary block
     if (b.k === 'i') { b.k = 'c'; const ids = []; for (const [j, u] of this.near(i, y)) { const q = this.at(j, u); if (q && (q.k === 'd' || q.k === 'c' && q.c !== b.c)) { q.k = 'c'; q.c = b.c; delete q.c2; ids.push(q.id); } } steps.push({ t: 'ink', id: b.id, ids, snap: this.snap() }); }
     this.after(h, steps, this.settle(steps, b, i, y)); return steps;
   }
   after(h, steps, total) {
     if (total >= 8) this.gift = 'r'; else if (total >= 5) this.gift = 'x';
-    if (this.endless) { this.colors = this.drops > 70 ? 6 : this.drops > 25 ? 5 : 4; if (this.drops % (this.drops < 60 ? 4 : this.drops < 140 ? 3 : 2) === 0) this.rain(steps); }
+    // pushing makes matches easier, so endless speeds up sooner in the slide style
+    if (this.endless) { this.colors = this.drops > 70 ? 6 : this.drops > 25 ? 5 : 4; const d = this.drops, every = this.slide ? (d < 30 ? 4 : d < 80 ? 3 : d < 190 ? 2 : 1) : d < 60 ? 4 : d < 140 ? 3 : 2; if (d % every === 0) this.rain(steps); }
     this.hand[h] = this.deal();
   }
   comet(h, b, v) {
@@ -164,7 +172,7 @@ export class Loft {
   }
   rain(steps) { // endless play: a delivery from above
     const open = this.shuffle(this.cols.map((c, i) => this.can(i) ? i : -1).filter(i => i >= 0)).slice(0, Math.round((2 + Math.min(12, this.drops / 16)) * this.w * this.w / 25));
-    const crate = Math.min(.5, Math.max(0, this.drops - 20) / 200); // parcels build up, so every game ends
+    const crate = Math.min(this.slide ? .65 : .5, Math.max(0, this.drops - 20) / (this.slide ? 170 : 200)); // parcels build up, so every game ends
     for (const i of open) { const c = this.cols[i]; if (this.r() < crate) { c.s.push(this.make('p', 0, { hp: 1 })); continue; } this.seat(i); if (this.drops > 25 && this.r() < .12) { const b = c.s[c.s.length - 1], two = (b.c + 1 + Math.floor(this.r() * (this.colors - 1))) % this.colors; b.k = 'd'; b.c2 = two; if (hues(b).some(u => this.blob(i, c.b + c.s.length - 1, u).length > 2)) { b.k = 'c'; delete b.c2; } } for (let k = 0, y = c.b + c.s.length - 1; k < this.colors && this.blob(i, y).length > 2; k++) { const b = this.at(i, y); b.c = (b.c + 1) % this.colors; } } // arrivals do not pop by themselves
     steps.push({ t: 'rain', snap: this.snap() }); this.settle(steps);
   }
@@ -209,12 +217,12 @@ export class Loft {
   /* a careful but short-sighted player: tries every drop and keeps the best one */
   best() {
     let top = -1e9, out = null; const need = q => q.goals.reduce((a, g) => a + g.n * (g.k === 'b' ? 5 : g.k === 'p' ? 3 : 1), 0), n0 = need(this);
-    for (let h = 0; h < 3; h++) { const seen = new Set(); for (const { i, y, lane, push } of this.ways(this.hand[h])) {
-      const id = i + ',' + y; if (seen.has(id)) continue; seen.add(id);
+    for (let h = 0; h < 3; h++) { const seen = new Set(); for (const { i, y, lane, push, move, to } of this.ways(this.hand[h])) {
+      const id = i + ',' + y + (move ? ',' + lane : ''); if (seen.has(id)) continue; seen.add(id);
       const q = this.copy(), b = q.hand[h]; q.gift = null; const s0 = q.score; q.endless = false; q.drop(h, i, lane);
       let v = (n0 - need(q)) * 12 + (q.score - s0) * .1;
-      if (q.score === s0) { if (b.k !== 'c') v -= 30; else { const g = this.goals.find(g => g.k === 'c' && g.c === b.c && g.n > 0) ? 1.5 : 1; v += q.blob(i, y).length * 3 * g - y * 1.2; for (const [j, u] of q.near(i, y)) { const m = q.at(j, u); if (m && (m.k === 'p' || m.k === 'w')) v += 1; } if (this.cols[i].s.some(m => m.k === 'b')) v -= 5; } }
-      if (v > top) { top = v; out = { h, i, y, lane, push, v }; }
+      if (q.score === s0) { if (b.k !== 'c') v -= 30; else { const g = this.goals.find(g => g.k === 'c' && g.c === b.c && g.n > 0) ? 1.5 : 1; v += q.blob(i, y).length * 3 * g - y * 1.2; for (const [j, u] of q.near(i, y)) { const m = q.at(j, u); if (m && (m.k === 'p' || m.k === 'w')) v += 1; } if (!move && this.cols[i].s.some(m => m.k === 'b')) v -= 5; } }
+      if (v > top) { top = v; out = { h, i, y, lane, push, move, to, v }; }
     } }
     return out;
   }

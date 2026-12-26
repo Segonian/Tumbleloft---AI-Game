@@ -165,14 +165,14 @@ const back = u => 1 + 2.2 * (u - 1) ** 3 + 1.2 * (u - 1) ** 2, drop = u => { // 
   if (u < .72) return (u / .72) ** 2; const q = (u - .72) / .28; return 1 - .09 * 4 * q * (1 - q); };
 export class Board {
   constructor(view) {
-    this.v = view; this.root = new T.Group(); this.floor = new T.Group(); this.root.add(this.floor); view.scene.add(this.root); this.m = new Map(); this.tw = []; this.yaw = Math.PI / 4; this.pitch = .72; this.zoom = 1; this.ray = new T.Raycaster(); this.dirty = true;
+    this.v = view; this.root = new T.Group(); this.floor = new T.Group(); this.root.add(this.floor); view.scene.add(this.root); this.m = new Map(); this.tw = []; this.yaw = Math.PI / 4; this.pitch = .72; this.zoom = 1; this.panX = this.panY = 0; this.ray = new T.Raycaster(); this.dirty = true;
     this.bits = new T.InstancedMesh(extras().shard, new T.MeshStandardMaterial({ roughness: .4 }), 160); this.bits.count = 0; this.bits.frustumCulled = false; this.root.add(this.bits); this.fly = [];
     this.pad = new T.Mesh(rbox(.98, .1, .98, .05), new T.MeshBasicMaterial({ color: '#fff', transparent: true, opacity: .75, depthWrite: false })); this.pad.visible = false; this.root.add(this.pad); this.pad2 = this.pad.clone(); this.pad2.material = new T.MeshBasicMaterial({ color: '#ffe14d', transparent: true, opacity: .9, depthTest: false }); this.pad2.renderOrder = 5; this.root.add(this.pad2);
   }
   dress(look, theme) { const same = this.look === look && this.theme === theme; this.look = look; this.theme = theme; if (this.L && !same) this.show(this.L); }
   spot(i, y) { const w = this.L.w, m = (w - 1) / 2; return [i % w - m, y + .5, Math.floor(i / w) - m]; }
   show(L) {
-    this.L = L; for (const m of this.m.values()) this.root.remove(m); this.m.clear(); this.tw = []; this.fly = []; this.bits.count = 0; this.aim(null); this.hint(null);
+    this.L = L; for (const m of this.m.values()) this.root.remove(m); this.m.clear(); this.tw = []; this.fly = []; this.bits.count = 0; this.aimYaw = null; this.aim(null); this.hint(null);
     for (const m of [...this.floor.children]) { this.floor.remove(m); } this.mats?.forEach(m => m.dispose()); this.geos?.forEach(g => g.dispose()); this.geos = [];
     const c = this.theme.c, mk = x => new T.MeshStandardMaterial({ color: x, roughness: .62 }); const f = this.theme.f || ['#fff3da', '#f0d3a4', c[1]]; this.mats = [mk(f[0]), mk(f[1]), mk(f[2])]; // a background can bring its own tile colors
     const w = L.w, parts = [[], [], []], unseen = this.unseen ||= new T.MeshBasicMaterial({ visible: false }); L.cols.forEach((col, i) => { if (!col) return; const [x, , z] = this.spot(i, 0), h = .34 + col.b, g = rbox(.985, h, .985, .07); this.geos.push(g); const f = new T.Mesh(g, unseen); f.position.set(x, col.b - h / 2, z); f.userData = { col: i, top: col.b }; this.floor.add(f); parts[(i % w + Math.floor(i / w)) % 2].push(g.clone().translate(x, col.b - h / 2, z));
@@ -190,11 +190,14 @@ export class Board {
     this.light();
   }
   gate(n) { const w = this.L.w, m = (w - 1) / 2, k = n % w - m, e = m + 1.12; return [[-e, k], [e, k], [k, -e], [k, e]][Math.floor(n / w)]; }
-  light(v, b) { if (!this.pads?.length) return; const to = new Map(this.L.ways(b).map(l => [l.lane, l])); this.pads.forEach((g, n) => { const l = to.get(n); g.children[0].material = !l ? this.sg.shut : v && l.i === v.i && l.y === v.y ? this.sg.lit : this.sg.open; }); this.dirty = true; }
+  light(v, b) { if (!this.pads?.length) return; const to = new Map(this.L.ways(b).map(l => [l.lane, l])); this.pads.forEach((g, n) => { const l = to.get(n); g.children[0].material = !l ? this.sg.shut : v && (l.lane === v.lane || !l.move && !v.move && l.i === v.i && l.y === v.y) ? this.sg.lit : this.sg.open; }); this.dirty = true; }
   async glide(s) { // the block runs in along its row, rolling down as the ground drops
-    let b, y1; s.snap.forEach((c, i) => c && c.forEach((q, k) => { if (q.id === s.id) { b = q; y1 = k + this.L.cols[i].b; } })); const last = s.path[s.path.length - 1][0], m = this.put(b, last, y1), up = []; s.snap[last].forEach((q, k) => { const o = this.m.get(q.id), y = k + this.L.cols[last].b; if (s.push && y > y1 && o) { up.push([o, o.position.y, y + .5]); Object.assign(o.userData, { y }); } }); const [gx, gz] = this.gate(s.lane), pts = [[gx, s.path[0][1] + .5, gz, 0]];
+    let b, y1; s.snap.forEach((c, i) => c && c.forEach((q, k) => { if (q.id === s.id) { b = q; y1 = k + this.L.cols[i].b; } })); const last = s.path[s.path.length - 1][0], m = this.put(b, last, y1), up = []; s.snap.forEach((c, i) => c && c.forEach((q, k) => { const o = this.m.get(q.id); if (!o || q.id === s.id) return; const to = this.spot(i, k + this.L.cols[i].b), a = o.position; if (Math.abs(a.x - to[0]) + Math.abs(a.y - to[1]) + Math.abs(a.z - to[2]) > .01) up.push([o, [a.x, a.y, a.z], to]); })); const [gx, gz] = this.gate(s.lane), pts = [[gx, s.path[0][1] + .5, gz, 0]];
     for (const [i, y] of s.path) { const p = this.spot(i, y), q = pts[pts.length - 1], far = Math.hypot(p[0] - q[0], p[2] - q[2]); pts.push([p[0], q[1], p[2], q[3] + far]); if (q[1] - p[1] > .01) pts.push([p[0], p[1], p[2], q[3] + far + .45 * Math.sqrt(q[1] - p[1])]); }
-    const all = pts[pts.length - 1][3]; m.position.set(...pts[0]); await this.go(90 + all * 62, u => { const t = (1 - (1 - u) ** 1.6) * all; let k = 1; while (k < pts.length - 1 && pts[k][3] < t) k++; const a = pts[k - 1], c = pts[k], v = Math.min(1, Math.max(0, (t - a[3]) / (c[3] - a[3] || 1))); m.position.set(a[0] + (c[0] - a[0]) * v, a[1] + (c[1] - a[1]) * v, a[2] + (c[2] - a[2]) * v); if (up.length && k === pts.length - 1) { const e = Math.min(1, v * 1.35), hop = Math.sin(v * Math.PI) * .22; for (const [o, y0, y2] of up) o.position.y = y0 + (y2 - y0) * e * (2 - e) + hop; } }, 420); // stays easy to follow even with calm movement
+    const all = pts[pts.length - 1][3]; m.position.set(...pts[0]); await this.go((up.length ? 200 : 90) + all * 62, u => { const t = (1 - (1 - u) ** 1.6) * all; let k = 1; while (k < pts.length - 1 && pts[k][3] < t) k++; const a = pts[k - 1], c = pts[k], v = Math.min(1, Math.max(0, (t - a[3]) / (c[3] - a[3] || 1))); m.position.set(a[0] + (c[0] - a[0]) * v, a[1] + (c[1] - a[1]) * v, a[2] + (c[2] - a[2]) * v); if (up.length && k === pts.length - 1) {
+        if (s.push) { const e = Math.min(1, v * 1.35), hop = Math.sin(v * Math.PI) * .22; for (const [o, y0, y2] of up) o.position.y = y0[1] + (y2[1] - y0[1]) * e * (2 - e) + hop; }
+        // pushed stacks move only once the block touches them
+        else { const D = c[3] - a[3], e = Math.max(0, v * D - D + 1); for (const [o, p0, p2] of up) o.position.set(p0[0] + (p2[0] - p0[0]) * e, p0[1] + (p2[1] - p0[1]) * Math.max(0, e * 2 - 1), p0[2] + (p2[2] - p0[2]) * e); } } }, 420); // stays easy to follow even with calm movement
   }
   put(b, i, y) { const m = blockMesh(b, this.look); m.position.set(...this.spot(i, y)); Object.assign(m.userData, { id: b.id, col: i, y }); if (this.m.has(b.id)) this.root.remove(this.m.get(b.id)); this.m.set(b.id, m); this.root.add(m); this.dirty = this.stale = true; return m; }
 
@@ -207,10 +210,14 @@ export class Board {
     for (const x of [-s, s]) for (const z of [-s, s]) { fit(x, z, tall); fit(x, z, -.6); } if (L.slide) for (const k of [-s + .3, s - .3]) for (const q of [-e, e]) { fit(k, q, -.3); fit(q, k, -.3); }
     const D = d * 1.02 / this.zoom;
     c.fov = 28; c.aspect = W / H; c.position.set(Math.sin(this.yaw) * Math.cos(this.pitch) * D, y + Math.sin(this.pitch) * D, Math.cos(this.yaw) * Math.cos(this.pitch) * D); c.lookAt(0, y, 0);
-    c.setViewOffset(W, H, W / 2 - (box.x + box.w / 2), H / 2 - (box.y + box.h / 2), W, H); c.updateProjectionMatrix(); c.updateMatrixWorld();
+    c.setViewOffset(W, H, W / 2 - (box.x + box.w / 2) - this.panX, H / 2 - (box.y + box.h / 2) - this.panY, W, H); c.updateProjectionMatrix(); c.updateMatrixWorld();
   }
-  turn(dx, dy) { this.yaw -= dx * .0085; this.pitch = Math.max(.3, Math.min(1.42, this.pitch + dy * .006)); this.dirty = true; }
-  spin(q) { const a = this.yaw, b = Math.round((a + q * Math.PI / 2 - Math.PI / 4) / (Math.PI / 2)) * Math.PI / 2 + Math.PI / 4; return this.go(260, u => { const e = 1 - (1 - u) ** 3; this.yaw = a + (b - a) * e; }); }
+  pan(dx, dy) { const mx = this.box.w * .5, my = this.box.h * .5; this.panX = Math.max(-mx, Math.min(mx, this.panX + dx)); this.panY = Math.max(-my, Math.min(my, this.panY + dy)); this.dirty = true; }
+  turn(dx, dy) { this.spun = 0; this.aimYaw = null; this.yaw -= dx * .0085; this.pitch = Math.max(.3, Math.min(1.42, this.pitch + dy * .006)); this.dirty = true; }
+  spin(q) { // quarter turns. A second press while turning adds to the first
+    const a = this.yaw, from = this.aimYaw ?? a, b = this.aimYaw = Math.round((from + q * Math.PI / 2 - Math.PI / 4) / (Math.PI / 2)) * Math.PI / 2 + Math.PI / 4, me = this.spun = (this.spinNo = (this.spinNo || 0) + 1);
+    return this.go(260, u => { if (this.spun !== me) return; const e = 1 - (1 - u) ** 3; this.yaw = a + (b - a) * e; if (u === 1) this.aimYaw = null; });
+  }
   pick(x, y) { // which block or floor is under a point on the screen
     this.look3(); this.ray.setFromCamera(new T.Vector2(x / this.W * 2 - 1, 1 - y / this.H * 2), this.v.cam); const hit = this.ray.intersectObjects([...this.floor.children, ...this.m.values(), ...(this.pads || [])], false)[0]; return hit ? hit.object.userData : null;
   }
@@ -219,7 +226,7 @@ export class Board {
   }
   screen(i, y) { this.look3(); const p = new T.Vector3(...this.spot(i, y)).project(this.v.cam); return [(p.x + 1) / 2 * this.W, (1 - p.y) / 2 * this.H]; }
   aim(v, b) { // v is a move from logic.js, or nothing; see-through copy of the block where it would land
-    if (this.ghost) { this.root.remove(this.ghost); this.ghost.material.dispose(); this.ghost = null; } this.pad.visible = false; if (this.lift) this.lift.visible = false; for (const m of this.marks || []) m.visible = false; this.dirty = true; this.light(v, b); if (!v || !b) return; if (v.hit) return this.mark(v.hit); if (v.push) return this.under(v);
+    if (this.ghost) { this.root.remove(this.ghost); this.ghost.material.dispose(); this.ghost = null; } this.pad.visible = false; if (this.lift) this.lift.visible = false; if (this.shove) this.shove.visible = false; for (const m of this.marks || []) m.visible = false; this.dirty = true; this.light(v, b); if (!v || !b) return; if (v.hit) return this.mark(v.hit); if (v.move) return this.shift(v); if (v.push) return this.under(v);
     const { i, y } = v, g = this.ghost = blockMesh(b, this.look); g.material = g.material.clone(); g.material.transparent = true; g.material.opacity = .72; g.castShadow = false; g.position.set(...this.spot(i, y)); this.root.add(g);
     this.pad.position.set(g.position.x, y + .04, g.position.z); this.pad.visible = true;
   }
@@ -227,11 +234,15 @@ export class Board {
     this.marks ||= [0, 1, 2].map(() => { const m = new T.Mesh(rbox(1.06, 1.06, 1.06, .12), new T.MeshBasicMaterial({ color: '#ffe14d', transparent: true, opacity: .45, depthTest: false })); m.renderOrder = 6; m.raycast = () => { }; this.root.add(m); return m; });
     this.marks.forEach((m, k) => { m.visible = k < hit.length; if (hit[k]) m.position.set(...this.spot(...hit[k])); });
   }
+  shift(v) { // marks a push: a plate where the block goes in, and an arrow on the free tile the row moves into
+    if (!this.shove) { const m = new T.MeshBasicMaterial({ color: '#ffe14d', transparent: true, opacity: .95, depthTest: false }), g = this.shove = new T.Group(); g.add(new T.Mesh(rbox(1.04, .12, 1.04, .05), m), new T.Mesh(slab([[-.36, -.4], [.4, 0], [-.36, .4], [-.14, 0]], .12, .04), m)); for (const q of g.children) { q.renderOrder = 6; q.raycast = () => { }; } this.root.add(g); }
+    const [p, a] = this.shove.children, A = this.spot(v.i, v.y), B = this.spot(v.to, this.L.cols[v.to].b); p.position.set(A[0], v.y + .06, A[2]); a.position.set(B[0], B[1] - .4, B[2]); a.rotation.y = Math.atan2(-(B[2] - A[2]), B[0] - A[0]); this.shove.visible = true;
+  }
   under(v) { // marks a shove: a glowing plate where the block goes in, and an arrow over the stack it lifts
     if (!this.lift) { const m = new T.MeshBasicMaterial({ color: '#ffe14d', transparent: true, opacity: .95, depthTest: false }), g = this.lift = new T.Group(), p = new T.Mesh(rbox(1.04, .12, 1.04, .05), m), a = this.tipUp = new T.Mesh(slab([[-.3, -.34], [.34, 0], [-.3, .34], [-.12, 0]], .14, .04).rotateX(Math.PI / 2).rotateZ(Math.PI / 2), m); p.renderOrder = a.renderOrder = 6; g.add(p, a); this.root.add(g); }
     const c = this.L.cols[v.i]; this.lift.position.set(...this.spot(v.i, v.y)); this.lift.position.y = v.y + .06; this.tipUp.position.y = c.b + c.s.length - v.y + .55; this.tipUp.rotation.y = this.yaw; this.lift.visible = true;
   }
-  hint(h, b) { this.light(h, b); for (const m of this.marks || []) m.visible = false; if (this.lift) this.lift.visible = false; if (h?.hit) { this.mark(h.hit); this.pad2.visible = false; return; } if (h?.push) { this.under(h); this.pad2.visible = false; return; } this.pad2.visible = !!h; if (h) { this.pad2.position.set(...this.spot(h.i, h.y)); this.pad2.position.y = h.y + .1; } this.dirty = true; }
+  hint(h, b) { this.light(h, b); for (const m of this.marks || []) m.visible = false; if (this.lift) this.lift.visible = false; if (this.shove) this.shove.visible = false; if (h?.move) { this.shift(h); this.pad2.visible = false; return; } if (h?.hit) { this.mark(h.hit); this.pad2.visible = false; return; } if (h?.push) { this.under(h); this.pad2.visible = false; return; } this.pad2.visible = !!h; if (h) { this.pad2.position.set(...this.spot(h.i, h.y)); this.pad2.position.y = h.y + .1; } this.dirty = true; }
 
   go(ms, f, least = 120) { return new Promise(done => { this.tw.push({ t: 0, ms: this.calm ? Math.min(ms, least) : ms, f, done }); this.dirty = true; }); }
   sweep(snap, ms, from) { // moves every block to its place in the snapshot
