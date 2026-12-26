@@ -1,6 +1,6 @@
 /* Tumbleloft in 3D: block bodies, face patterns, the board, and the animations */
 import * as T from './three.js';
-import { PALS } from './goods.js';
+import { PALS } from './shelf.js';
 
 /* ---------- bodies. Each fits a 1 by 1 by 1 box ---------- */
 function rbox(w = .95, h = .95, d = .95, r = .15) { // box with soft edges
@@ -44,9 +44,16 @@ const BODY = {
   bone: () => slab(around(64, a => { const k = Math.abs(Math.sin(a * 2)); return .36 + .2 * k ** 1.6; }).map(([x, y]) => [x * .86, y * .86])),
   donut: () => { const g = new T.TorusGeometry(.29, .195, 20, 36); g.rotateX(Math.PI / 2); g.scale(1, 2.35, 1); g.computeVertexNormals(); return g; },
   planet: () => { const r = new T.TorusGeometry(.43, .055, 10, 40); r.rotateX(Math.PI / 2); r.scale(1, .5, 1); r.rotateZ(.32); return join([new T.SphereGeometry(.37, 32, 22), r]); },
+  glass: () => rbox(.95, .95, .95, .22),
+  rune: () => { const g = join([cyl(.36, .66, .26, .34, 4), cyl(.66, .66, .42, 0, 4), cyl(.66, .5, .26, -.34, 4)]); g.rotateY(Math.PI / 4); g.deleteAttribute('normal'); g.computeVertexNormals(); return g; },
+  moon: () => new T.SphereGeometry(.485, 36, 24),
+  star: () => slab(around(80, a => .375 + .11 * Math.cos(a * 5 - Math.PI / 2))),
+  crystal: () => { const g = join([cyl(.12, .46, .4, .27, 6), cyl(.46, .48, .1, .02, 6), cyl(.48, .22, .44, -.25, 6)]); g.deleteAttribute('normal'); g.computeVertexNormals(); return g; },
+  lamp: () => join([rbox(.7, .58, .7, .1).translate(0, -.06, 0), cyl(.1, .6, .16, .31, 4).rotateY(Math.PI / 4), cyl(.58, .52, .1, -.41, 4).rotateY(Math.PI / 4), new T.TorusGeometry(.075, .028, 8, 20).translate(0, .42, 0), ...[[1, 1], [1, -1], [-1, 1], [-1, -1]].map(([x, z]) => cyl(.05, .05, .62, -.06, 8).translate(x * .35, 0, z * .35))]),
   gem: () => { const g = join([cyl(.3, .49, .3, .32, 8), cyl(.49, .49, .24, .05, 8), cyl(.49, .26, .4, -.27, 8)]); g.deleteAttribute('normal'); g.computeVertexNormals(); return g; }
 };
-const ROUGH = { clay: .92, yarn: .95, leaf: .6, paw: .55, bone: .8, record: .22, gem: .08, glaze: .24 };
+const GLOW = { lamp: .5, crystal: .16, star: .12 };
+const ROUGH = { glass: .06, rune: .85, moon: .5, star: .3, crystal: .1, lamp: .35, clay: .92, yarn: .95, leaf: .6, paw: .55, bone: .8, record: .22, gem: .08, glaze: .24 };
 
 /* ---------- face patterns, 256 by 256 ---------- */
 const lum = x => { const c = new T.Color('#' + x); return c.r * .2126 + c.g * .7152 + c.b * .0722; };
@@ -66,6 +73,12 @@ const DETAIL = { // drawn under the symbol
   bone: g => { for (const [x, y] of [[128, 40], [128, 216], [40, 128], [216, 128]]) oval(g, x, y, 7, 7); },
   donut: g => { let i = 0; for (let y = 24; y < 250; y += 34) for (let x = 18 + (y % 68 ? 16 : 0); x < 250; x += 40) { g.strokeStyle = ['#ffffffcc', '#ffe14dcc', '#7fd0ffcc', '#ff94c4cc'][i++ % 4]; line(g, 7, `M${x} ${y}l${i % 3 * 7 - 7} ${i % 2 ? 10 : 6}`); } },
   planet: g => { for (const y of [62, 104, 160, 200]) { g.globalAlpha *= .85; g.fillRect(0, y, 256, y % 3 ? 12 : 20); } },
+  glass: g => line(g, 9, 'M-10 70C60 10 120 130 266 40', 'M-10 210C90 250 130 120 266 190', 'M40 266C60 200 10 150 60 110'),
+  rune: g => line(g, 8, 'M36 36H92M36 36V92M220 36H164M220 36V92M36 220H92M36 220V164M220 220H164M220 220V164'),
+  moon: g => { for (const [x, y, q] of [[60, 70, 20], [196, 60, 14], [70, 196, 15], [200, 186, 24], [128, 36, 9], [40, 128, 10]]) oval(g, x, y, q, q * .85); },
+  star: g => { g.lineWidth = 5; g.beginPath(); g.arc(128, 128, 60, 0, 7); g.stroke(); },
+  crystal: g => line(g, 4, 'M128 0V74M0 128H74M256 128H182M128 256V182'),
+  lamp: g => line(g, 8, 'M66 60V196M190 60V196M44 60H212M44 196H212'),
   gem: g => line(g, 4, 'M0 0L90 90M256 0L166 90M0 256L90 166M256 256L166 166')
 };
 // one shape per color, so close shades and color blindness are no trouble
@@ -84,7 +97,7 @@ function skinMat(skin, pal, i, signs) {
     if (DETAIL[skin]) { g.save(); g.globalAlpha = skin === 'yarn' || skin === 'gem' ? .32 : .5; g.fillStyle = g.strokeStyle = skin === 'ball' ? (i ? '#d5323c' : '#fff8ea') : mix(hex, dark ? '#000' : '#fff', .42); if (skin === 'ball') g.globalAlpha = .9; DETAIL[skin](g); g.restore(); }
     if (signs) { g.fillStyle = g.strokeStyle = mix(hex, dark ? '#1a1030' : '#ffffff', .62); SIGN[i](g); }
   });
-  return new T.MeshStandardMaterial({ map, roughness: ROUGH[skin] ?? .4, metalness: pal.shine ? .55 : skin === 'gem' ? .1 : 0, envMapIntensity: pal.shine ? 1.5 : skin === 'gem' ? 1.6 : 1 });
+  return new T.MeshStandardMaterial({ map, roughness: ROUGH[skin] ?? .4, metalness: pal.shine ? .55 : skin === 'gem' ? .1 : 0, envMapIntensity: pal.shine ? 1.5 : ['gem', 'glass', 'crystal'].includes(skin) ? 1.6 : 1, ...(GLOW[skin] ? { emissive: '#ffffff', emissiveMap: map, emissiveIntensity: GLOW[skin] } : {}) });
 }
 const std = (o, f) => new T.MeshStandardMaterial({ roughness: .5, ...o, ...(f ? { map: sheet(f) } : {}) });
 
@@ -165,14 +178,14 @@ const back = u => 1 + 2.2 * (u - 1) ** 3 + 1.2 * (u - 1) ** 2, drop = u => { // 
   if (u < .72) return (u / .72) ** 2; const q = (u - .72) / .28; return 1 - .09 * 4 * q * (1 - q); };
 export class Board {
   constructor(view) {
-    this.v = view; this.root = new T.Group(); this.floor = new T.Group(); this.root.add(this.floor); view.scene.add(this.root); this.m = new Map(); this.tw = []; this.yaw = Math.PI / 4; this.pitch = .72; this.zoom = 1; this.ray = new T.Raycaster(); this.dirty = true;
+    this.v = view; this.root = new T.Group(); this.floor = new T.Group(); this.root.add(this.floor); view.scene.add(this.root); this.m = new Map(); this.tw = []; this.yaw = Math.PI / 4; this.pitch = .72; this.zoom = 1; this.panX = this.panY = 0; this.ray = new T.Raycaster(); this.dirty = true;
     this.bits = new T.InstancedMesh(extras().shard, new T.MeshStandardMaterial({ roughness: .4 }), 160); this.bits.count = 0; this.bits.frustumCulled = false; this.root.add(this.bits); this.fly = [];
     this.pad = new T.Mesh(rbox(.98, .1, .98, .05), new T.MeshBasicMaterial({ color: '#fff', transparent: true, opacity: .75, depthWrite: false })); this.pad.visible = false; this.root.add(this.pad); this.pad2 = this.pad.clone(); this.pad2.material = new T.MeshBasicMaterial({ color: '#ffe14d', transparent: true, opacity: .9, depthTest: false }); this.pad2.renderOrder = 5; this.root.add(this.pad2);
   }
   dress(look, theme) { const same = this.look === look && this.theme === theme; this.look = look; this.theme = theme; if (this.L && !same) this.show(this.L); }
   spot(i, y) { const w = this.L.w, m = (w - 1) / 2; return [i % w - m, y + .5, Math.floor(i / w) - m]; }
   show(L) {
-    this.L = L; for (const m of this.m.values()) this.root.remove(m); this.m.clear(); this.tw = []; this.fly = []; this.bits.count = 0; this.aim(null); this.hint(null);
+    this.L = L; for (const m of this.m.values()) this.root.remove(m); this.m.clear(); this.tw = []; this.fly = []; this.bits.count = 0; this.aimYaw = null; this.aim(null); this.hint(null);
     for (const m of [...this.floor.children]) { this.floor.remove(m); } this.mats?.forEach(m => m.dispose()); this.geos?.forEach(g => g.dispose()); this.geos = [];
     const c = this.theme.c, mk = x => new T.MeshStandardMaterial({ color: x, roughness: .62 }); const f = this.theme.f || ['#fff3da', '#f0d3a4', c[1]]; this.mats = [mk(f[0]), mk(f[1]), mk(f[2])]; // a background can bring its own tile colors
     const w = L.w, parts = [[], [], []], unseen = this.unseen ||= new T.MeshBasicMaterial({ visible: false }); L.cols.forEach((col, i) => { if (!col) return; const [x, , z] = this.spot(i, 0), h = .34 + col.b, g = rbox(.985, h, .985, .07); this.geos.push(g); const f = new T.Mesh(g, unseen); f.position.set(x, col.b - h / 2, z); f.userData = { col: i, top: col.b }; this.floor.add(f); parts[(i % w + Math.floor(i / w)) % 2].push(g.clone().translate(x, col.b - h / 2, z));
@@ -210,10 +223,14 @@ export class Board {
     for (const x of [-s, s]) for (const z of [-s, s]) { fit(x, z, tall); fit(x, z, -.6); } if (L.slide) for (const k of [-s + .3, s - .3]) for (const q of [-e, e]) { fit(k, q, -.3); fit(q, k, -.3); }
     const D = d * 1.02 / this.zoom;
     c.fov = 28; c.aspect = W / H; c.position.set(Math.sin(this.yaw) * Math.cos(this.pitch) * D, y + Math.sin(this.pitch) * D, Math.cos(this.yaw) * Math.cos(this.pitch) * D); c.lookAt(0, y, 0);
-    c.setViewOffset(W, H, W / 2 - (box.x + box.w / 2), H / 2 - (box.y + box.h / 2), W, H); c.updateProjectionMatrix(); c.updateMatrixWorld();
+    c.setViewOffset(W, H, W / 2 - (box.x + box.w / 2) - this.panX, H / 2 - (box.y + box.h / 2) - this.panY, W, H); c.updateProjectionMatrix(); c.updateMatrixWorld();
   }
-  turn(dx, dy) { this.yaw -= dx * .0085; this.pitch = Math.max(.3, Math.min(1.42, this.pitch + dy * .006)); this.dirty = true; }
-  spin(q) { const a = this.yaw, b = Math.round((a + q * Math.PI / 2 - Math.PI / 4) / (Math.PI / 2)) * Math.PI / 2 + Math.PI / 4; return this.go(260, u => { const e = 1 - (1 - u) ** 3; this.yaw = a + (b - a) * e; }); }
+  pan(dx, dy) { const mx = this.box.w * .5, my = this.box.h * .5; this.panX = Math.max(-mx, Math.min(mx, this.panX + dx)); this.panY = Math.max(-my, Math.min(my, this.panY + dy)); this.dirty = true; }
+  turn(dx, dy) { this.spun = 0; this.aimYaw = null; this.yaw -= dx * .0085; this.pitch = Math.max(.3, Math.min(1.42, this.pitch + dy * .006)); this.dirty = true; }
+  spin(q) { // quarter turns. A second press while turning adds to the first
+    const a = this.yaw, from = this.aimYaw ?? a, b = this.aimYaw = Math.round((from + q * Math.PI / 2 - Math.PI / 4) / (Math.PI / 2)) * Math.PI / 2 + Math.PI / 4, me = this.spun = (this.spinNo = (this.spinNo || 0) + 1);
+    return this.go(260, u => { if (this.spun !== me) return; const e = 1 - (1 - u) ** 3; this.yaw = a + (b - a) * e; if (u === 1) this.aimYaw = null; });
+  }
   pick(x, y) { // which block or floor is under a point on the screen
     this.look3(); this.ray.setFromCamera(new T.Vector2(x / this.W * 2 - 1, 1 - y / this.H * 2), this.v.cam); const hit = this.ray.intersectObjects([...this.floor.children, ...this.m.values(), ...(this.pads || [])], false)[0]; return hit ? hit.object.userData : null;
   }
@@ -272,6 +289,11 @@ export class Board {
       }
     }
     this.light(); this.stale = true;
+  }
+  /* a won level: the loft makes a slow turn while its blocks hop in rings, and sparks rise from the corners */
+  cheer() {
+    if (this.calm) return; const w = this.L.w, y0 = this.yaw, all = [...this.m.values()].map(m => [m, m.position.y, Math.hypot(m.position.x, m.position.z) * .07]), c = (w - 1) / 2, hex = this.look.hex; let n = 0;
+    this.go(1700, u => { const e = u < .5 ? 2 * u * u : 1 - 2 * (1 - u) ** 2; this.yaw = y0 + e * Math.PI / 2; for (const [m, y, late] of all) { let h = 0; for (const s of [0, .38]) { const v = (u - s - late * .6) / .24; if (v > 0 && v < 1) h += Math.sin(v * Math.PI) * (s ? .55 : 1); } m.position.y = u < 1 ? y + h : y; } if (u > n * .11 && n < 8) { const k = n++ % 4; this.burst({ x: k & 1 ? c : -c, y: .6, z: k & 2 ? c : -c }, hex[n % 6], 9); } });
   }
   /* one frame. Returns false when nothing is moving, so the screen can rest and save battery */
   tick(dt) {

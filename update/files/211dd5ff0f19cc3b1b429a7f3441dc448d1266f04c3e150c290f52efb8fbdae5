@@ -1,0 +1,52 @@
+/* Everything the shop sells. The void collection is made for Tumbleloft; the classics come from goods.js.
+   n marks the void collection and the free basics, which are listed first */
+import * as old from './goods.js';
+import { CHEERS } from './cheer.js';
+export const { art, icon } = old;
+
+/* backgrounds: c = page, panel, well, line, soft text; f = floor tiles and rim; ink = four ribbon colors; star = how many specks */
+const deep = [
+  { id: 'v-ember', name: 'Ember deep', price: 120, c: ['#120808', '#4a1f22', '#2c1214', '#d9774f', '#ffe3d3'], f: ['#8b6a68', '#6c4d4e', '#d9774f'], ink: ['#8a1f1a', '#b5471c', '#c98a22', '#5e1640'], base: '#0c0506', star: .2 },
+  { id: 'v-tide', name: 'Tidewell', price: 160, c: ['#04101a', '#133f5c', '#0b2739', '#4fb3cf', '#d3f3ff'], f: ['#6689a0', '#4b6c84', '#4fb3cf'], ink: ['#0e5f8a', '#128a86', '#2b3fa0', '#2fae8c'], base: '#030a13', star: .1 },
+  { id: 'v-moon', name: 'Moonmilk', price: 200, c: ['#0d0e18', '#383c5c', '#212439', '#aab2dd', '#eef0ff'], f: ['#8d92b3', '#6d7294', '#c3c9ee'], ink: ['#5d648c', '#8d93b8', '#4a4470', '#a89cc4'], base: '#080910', star: .6 },
+  { id: 'v-moss', name: 'Lantern moss', price: 220, c: ['#07110c', '#1c4836', '#102a20', '#74c08a', '#def7e4'], f: ['#6d8f7f', '#527264', '#74c08a'], ink: ['#1c6b46', '#6b8a24', '#0f5a5a', '#b98a2a'], base: '#040b07', star: .3 },
+  { id: 'v-rose', name: 'Rose nebula', price: 280, c: ['#14060f', '#561d45', '#33102a', '#e07ab0', '#ffe0f0'], f: ['#94708a', '#74526b', '#e07ab0'], ink: ['#a01f63', '#6a2aa0', '#c04a5c', '#2f3fa8'], base: '#0d040b', star: .5 },
+  { id: 'v-stars', name: 'Starfall', price: 400, c: ['#05060f', '#1f2a5a', '#121939', '#7f9bff', '#dfe6ff'], f: ['#6a759f', '#4e5884', '#7f9bff'], ink: ['#25308a', '#4a2a90', '#155a86', '#7a3a8a'], base: '#04050d', star: 1 }
+];
+const basics = ['void', 'glaze', 's-keys', 'p-rainbow'], first = (fresh, list) => [...list.filter(x => basics.includes(x.id)).map(x => ({ ...x, n: 1 })), ...fresh.map(x => ({ ...x, n: 1 })), ...list.filter(x => !basics.includes(x.id))];
+export const THEMES = first(deep, old.THEMES.map(t => t.id === 'void' ? { ...t, ink: ['#0a7a85', '#6b2ac8', '#cc1f6c', '#dc7016'], base: '#080611', star: .15 } : t));
+
+/* block shapes: the bodies are in blocks.js under the same ids */
+export const SKINS = first([['glass', 'Ink glass', 80], ['rune', 'Rune stones', 120], ['moon', 'Moonstones', 160], ['star', 'Star pieces', 220], ['crystal', 'Void crystals', 300], ['lamp', 'Lanterns', 380]].map(([id, name, price]) => ({ id, name, price })), old.SKINS);
+
+export const PALS = first([
+  { id: 'p-nebula', name: 'Nebula', price: 100, c: 'ff5c8a 4f7bff ffd166 3ddcb0 a45cff ff9a4d' },
+  { id: 'p-moon', name: 'Moonlight', price: 120, c: 'f2a3b8 8fb4f0 fbeec1 9fdcc2 c3aef2 f7c59a' },
+  { id: 'p-ember', name: 'Ember glow', price: 160, c: 'ff4b3e 3f6fc0 ffc845 7fae4b a03f92 ff8a3c' },
+  { id: 'p-aurora', name: 'Aurora', price: 240, c: 'ff6f91 3aa0ff f4f18c 2ee6a6 7d5cff ffb55a' }
+], old.PALS);
+
+/* sounds: a five-note scale that climbs with a chain, so nothing ever clashes */
+const n5 = (f, s = 1) => f * [1, 1.122, 1.26, 1.498, 1.682][(s | 0) % 5] * 2 ** Math.floor((s | 0) / 5);
+const ring = (col, d) => `<circle cx="30" cy="30" r="22" fill="none" stroke="${col}" stroke-width="4"/>${d}`;
+export const SOUNDS = first([
+  { id: 's-chime', name: 'Deep chimes', price: 80, i: '<path d="M10 12h40" stroke="#8273d6" stroke-width="5" stroke-linecap="round"/><g fill="#ddd7ff"><rect x="14" y="14" width="5" height="34" rx="2.500"/><rect x="24" y="14" width="5" height="26" rx="2.500"/><rect x="34" y="14" width="5" height="38" rx="2.500"/><rect x="44" y="14" width="5" height="20" rx="2.500"/></g>',
+    up(a, t, r) { a.tone(t, 880 * r, 878, .07, .25); }, down(a, t, r, s) { const f = n5(294, s); a.tone(t, f, f * .998, .3, .7); a.tone(t, f * 2.76, f * 2.74, .07, .35); a.burst(t, 1800, 1, .08, .015); }, big(a, t, r, s) { [0, 2, 4].forEach((k, i) => this.down(a, t + i * .06, r, s + k)); } },
+  { id: 's-ink', name: 'Ink drops', price: 120, i: '<path fill="#6b2ac8" d="M30 4q17 23 17 34a17 17 0 0 1-34 0q0-11 17-34z"/><path fill="#fff" opacity=".6" d="M21 38q0 9 8 11q-13 2-12-12z"/>',
+    up(a, t, r) { a.tone(t, 520 * r, 780, .08, .06); }, down(a, t, r, s) { const f = n5(330, s); a.tone(t, f * .7, f * 1.9, .32, .09); a.tone(t + .07, f * 1.1, f * 2.2, .12, .07); a.burst(t, 700, 1.4, .14, .03); }, big(a, t, r, s) { for (let i = 0; i < 5; i++) this.down(a, t + i * .055, r, s + i); } },
+  { id: 's-glass', name: 'Glass moons', price: 180, i: ring('#aab2dd', '<circle cx="30" cy="30" r="13" fill="#eef0ff"/><circle cx="36" cy="26" r="11" fill="#383c5c"/>'),
+    up(a, t, r) { a.tone(t, 1760 * r, 1755, .05, .18); }, down(a, t, r, s) { const f = n5(587, s); a.tone(t, f, f, .2, .55); a.tone(t, f * 2, f * 2, .1, .4); a.tone(t + .012, f * 3.01, f * 3, .05, .25); }, big(a, t, r, s) { [0, 1, 2, 4].forEach((k, i) => this.down(a, t + i * .045, r, s + k)); a.swell(t, 5200, 1, .05, .7); } },
+  { id: 's-comet', name: 'Passing comets', price: 260, i: '<path fill="#ffb347" d="M4 12l32 12l-8 12z"/><circle cx="40" cy="36" r="13" fill="#bdf3ff"/><circle cx="36" cy="32" r="4" fill="#fff"/>',
+    up(a, t, r) { a.burst(t, 2400, 1.2, .08, .05); }, down(a, t, r, s) { const f = n5(392, s); a.tone(t, f * 2.4, f, .2, .16, 'triangle'); a.burst(t, 1500, .7, .2, .09); a.tone(t + .1, f, f * .99, .13, .3); }, big(a, t, r, s) { a.swell(t, 1400, .7, .4, .5); a.tone(t, 1500, 180, .16, .5, 'triangle'); [0, 2, 4].forEach((k, i) => a.tone(t + .32 + i * .05, n5(392, s + k), n5(392, s + k), .14, .5)); } }
+], old.SOUNDS);
+
+export const CELS = [...CHEERS.map(x => ({ ...x, n: 1 })), ...old.CELS];
+
+export const SETS = [
+  { id: 'v1', name: 'Inkwell', of: { bg: 'void', skin: 'glass', snd: 's-ink', pal: 'p-nebula', cel: 'v-ink' } },
+  { id: 'v2', name: 'Ember watch', of: { bg: 'v-ember', skin: 'lamp', snd: 's-chime', pal: 'p-ember', cel: 'v-bells' } },
+  { id: 'v3', name: 'Tidewell', of: { bg: 'v-tide', skin: 'crystal', snd: 's-ink', pal: 'p-aurora', cel: 'v-aurora' } },
+  { id: 'v4', name: 'Moonlit loft', of: { bg: 'v-moon', skin: 'moon', snd: 's-glass', pal: 'p-moon', cel: 'v-eclipse' } },
+  { id: 'v5', name: 'Old stones', of: { bg: 'v-moss', skin: 'rune', snd: 's-chime', cel: 'v-spring' } },
+  { id: 'v6', name: 'Comet night', of: { bg: 'v-stars', skin: 'star', snd: 's-comet', pal: 'p-nebula', cel: 'v-star' } }
+].map(x => ({ ...x, n: 1 })).concat(old.SETS);

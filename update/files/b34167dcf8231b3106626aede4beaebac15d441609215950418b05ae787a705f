@@ -1,0 +1,327 @@
+/* Tumbleloft: screens, controls, shop and saving */
+import { Loft, stars, rng } from './logic.js';
+import { DROPS, ALT, SLIDE_DROPS, SLIDE_ALT } from './levels.js';
+import { View, Board, lookOf, picture } from './blocks.js';
+import { THEMES, art, SOUNDS, CELS, SKINS, PALS, SETS, icon } from './shelf.js';
+import * as cheer from './cheer.js';
+import { Backdrop } from './backdrop.js';
+import * as snd from './sound.js';
+
+export const VERSION = '1.9.0'; // release.py checks that this matches the release
+const NEWS = 'A whole new shop, and new win celebrations.'; // one short line, shown once on the menu after an update
+const $ = i => document.getElementById(i), KEY = 'tumbleloft', app = window.TL; // TL is there only in the Android app
+const CATS = { bg: THEMES, skin: SKINS, snd: SOUNDS, pal: PALS, cel: CELS }, PRICE = { hint: 5, undo: 10, hammer: 15, swap: 5 };
+
+/* ---- saved progress ---- */
+const blank = () => ({ v: 1, best: {}, runs: {}, coins: 20, own: [], bg: 'void', dark: 1, skin: 'glaze', snd: 's-keys', pal: 'p-rainbow', cel: 'v-comets', look: 2, high: 0, told: {}, sound: true, vol: 1, signs: true, calm: false, slide: true, hints: 'auto', skill: {}, lost: 0, pts: 0, rank: 1, day: '', rec: { pop: 0, bell: 0, parcel: 0, chain: 0, days: 0 } });
+let G = blank(); try { const d = JSON.parse(localStorage.getItem(KEY)); if (d && d.v === 1) { if (!d.dark) { d.dark = 1; if (d.bg === 'sky') d.bg = 'void'; } if (!d.look) { d.look = 2; if (d.cel === 'w-confetti') d.cel = 'v-comets'; } G = { ...G, ...d, rec: { ...G.rec, ...d.rec } }; if (!('pts' in d)) { G.pts = Object.keys(G.best).length * 400; for (let k = 2; G.pts >= 1000 * (k - 1) + 250 * (k - 1) * (k - 2); k++) G.rank = k; } } } catch { }
+if (!G.skill || typeof G.skill !== 'object') G.skill = {};
+for (const k of ['coins', 'pts', 'high']) if (!Number.isFinite(G[k])) G[k] = 0;
+const item = (c, id) => CATS[c].find(x => x.id === id); for (const c in CATS) if (!item(c, G[c])) G[c] = CATS[c][0].id;
+let kept = true; const save = () => { try { localStorage.setItem(KEY, JSON.stringify(G)); kept = true; } catch { kept = false; } };
+const many = (n, one, more = one + 's') => `${num(n)} ${n === 1 ? one : more}`;
+const num = n => n.toLocaleString('en-US'), still = () => G.calm || matchMedia('(prefers-reduced-motion:reduce)').matches;
+const done = () => Object.keys(G.best).length, canPlay = n => n <= done() + 3 || !!G.best[n];
+/* ranks and records, as in Tilework: every point counts toward the next rank, and each new rank pays coins */
+const needFor = k => 1000 * (k - 1) + 250 * (k - 1) * (k - 2), rankOf = p => { let k = 1; while (p >= needFor(k + 1)) k++; return k; }, rankPay = k => 20 + k * 5;
+function earnPoints(n) { G.pts += n; let pay = 0; while (rankOf(G.pts) > G.rank) { G.rank++; pay += rankPay(G.rank); } G.coins += pay; return pay ? ` You reached rank ${G.rank}, for ${pay} more coins.` : ''; }
+const today = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`, DAYPAY = 60;
+const next = () => { let n = 1; while (G.best[n]) n++; return n; };
+const pip = n => `<span class="st" aria-label="${n} of 3 stars">${[1, 2, 3].map(i => i <= n ? '★' : '<u>★</u>').join('')}</span>`;
+const medals = n => `<span class="st" role="img" aria-label="${n} of 3 stars">${[1, 2, 3].map(i => i <= n ? `<b style="--k:${i}">★</b>` : `<u style="--k:${i}">★</u>`).join('')}</span>`;
+
+/* ---- the 3D view ---- */
+let main, side, board, demo;
+try { main = new View($('gl')); board = new Board(main); } catch (e) { document.body.innerHTML = '<p style="padding:40px;font-size:20px;color:#fff">This device could not start 3D graphics. Updating Android System WebView or your browser usually fixes it.</p>'; app?.ok?.(VERSION); throw e; }
+const small = () => side ||= new View($('gl2'), 1.5); // second view, for the shop and button pictures
+const lookNow = (o = G) => lookOf(o.skin, o.pal, G.signs);
+const face = (list, look = lookNow(), w = 110, h = 104) => picture(small(), list, look, w, h);
+const VARS = ['--bg', '--deep', '--well', '--line', '--soft'];
+const space = new Backdrop($('void'));
+const wallpaper = (el, t, fade, size) => { const dark = !!t.ink; el.style.backgroundColor = t.c[0]; el.style.backgroundImage = dark ? space.still(t) : art(t, fade); el.style.backgroundSize = dark ? 'cover' : size; };
+
+let L = null, sel = 0, busy = false, past = [], tool = null, playing = false, queued = null, hinted = false, hurry = null;
+function dress() {
+  const t = item('bg', G.bg); VARS.forEach((v, i) => document.documentElement.style.setProperty(v, t.c[i])); wallpaper(document.body, t, .55, '260px'); $('void').hidden = !t.ink; if (t.ink) space.wear(t);
+  Object.assign(snd.set, { on: G.sound, vol: G.vol, pack: G.snd }); board.calm = still(); document.documentElement.classList.toggle('calm', G.calm); board.dress(lookNow(), t);
+}
+function measure() { const r = $(playing ? 'stage' : 'art').getBoundingClientRect(), p = playing ? 46 : 0; board.frame(innerWidth, innerHeight, { x: r.x, y: r.y + p, w: Math.max(60, r.width), h: Math.max(60, r.height - p) }); }
+
+let last = 0, slow = 0, seen = 0;
+function loop(t) {
+  requestAnimationFrame(loop); const dt = Math.min(50, t - last || 16), gap = t - last; last = t; if (document.hidden) return; if (!$('void').hidden) space.tick(t, still());
+  const cover = document.querySelector('dialog[open]');
+  if (!playing && !cover && !still()) { board.yaw += dt * .00022; board.dirty = true; }
+  const drew = board.tick(dt); if (demo && $('store').open) { if (!still()) { demo.yaw += dt * .00025; demo.dirty = true; } demo.tick(dt); }
+  // slower tablets: fewer pixels first, then no shadows. Never rebuild the board here: a move may be playing
+  if (drew && gap < 200) { slow += gap; if (++seen === 70) { const ms = slow / seen; if (ms > 30 && main.max > 1) { main.max = main.max > 1.3 ? 1.25 : 1; measure(); } else if (ms > 36 && main.r.shadowMap.enabled) { main.r.shadowMap.enabled = false; main.scene.traverse(o => { if (o.material) o.material.needsUpdate = true; }); board.dirty = true; } slow = seen = 0; } }
+}
+
+/* ---- menu ---- */
+const word = 'Tumbleloft'; $('title').innerHTML = [...word].map((c, i) => `<span aria-hidden="true" style="--i:${i}">${c}</span>`).join('');
+let pile; function scenery() { if (!pile) { pile = new Loft(11); pile.w = 5; pile.colors = 5; pile.cols = Array.from({ length: 25 }, () => ({ b: 0, s: [] })); pile.cols.forEach((c, i) => { while (c.s.length < 1 + (i * 7 % 4)) pile.seat(i); }); pile.calm(); pile.cols[14].s.push(pile.make('b')); } return pile; }
+function home() {
+  playing = false; tool = null; $('hud').hidden = true; $('home').hidden = false; $('hcoins').textContent = num(G.coins); $('hstars').textContent = num(Object.values(G.best).reduce((a, b) => a + b, 0));
+  const n = next(); $('play').textContent = `${G.runs[n] ? 'Continue' : 'Play'} level ${n}`; $('endless').textContent = G.runs.e ? 'Continue endless' : 'Endless'; $('hrank').textContent = G.rank; $('daily').innerHTML = `Today's loft<small>${G.day === today() ? 'Done for today' : G.runs['t' + today()] ? 'Started' : DAYPAY + ' coins'}</small>`;
+  $('kept').textContent = (kept ? 'Saved on this device' : 'Progress cannot be saved here') + '. Version ' + VERSION; board.zoom = 1; board.panX = board.panY = 0; board.pitch = .5; board.show(scenery()); measure();
+}
+$('play').onclick = () => start(next()); $('endless').onclick = () => start('e'); $('daily').onclick = () => start('t');
+
+/* ---- playing ---- */
+const TIPS = { first: 'Tap a column to drop your block. Three touching in one color pop.', slide: 'Tap an arrow to slide your block in. Three touching in one color pop.', push: 'If the edge is taken, your block pushes the row back. With no room to push, it squeezes in underneath.', s: 'A spring block! It shoves under the first cube it runs into and lifts the stack.', i: 'An ink pot! It turns every block it touches into its own color.', m: 'A comet! It smashes the first three blocks in its way.', d: 'An eclipse block has two colors. It pops with either one.', turn: 'Drag the loft to see around it, or use the turn buttons.', p: 'Pop blocks beside a parcel to open it.', b: 'Bells ring when they reach the floor. Clear the blocks under them.', w: 'Pop beside a wrapped block to free it.', x: 'A popper! It clears the color blocks all around it.', r: 'A rainbow! It pops every color it touches.', e: 'Keep the loft from filling up. New blocks keep arriving, faster and faster.' };
+let sayT; function say(t, ms = 3200) { $('say').textContent = t; $('say').classList.add('on'); clearTimeout(sayT); sayT = setTimeout(() => $('say').classList.remove('on'), ms); }
+const DROPTIPS = { s: 'A spring block! It slips under the top block of a column and lifts it.', m: 'A comet! It smashes the top three blocks of a column.' };
+const tip = k => { if (KINDS[k] && G.hints !== 'off') return false; if (G.told[k]) return false; G.told[k] = 1; say(!L.slide && DROPTIPS[k] || TIPS[k], 6500); return true; };
+function start(n, fresh) {
+  if (busy) return; const day = n === 't', key = today(), id = day ? 't' + key : String(n); let base = n > 300 ? 201 + (n - 301) % 100 : n, turn = 0;
+  if (day) { let h = 7; for (const c of key) h = (h * 31 + c.charCodeAt(0)) >>> 0; base = 25 + h % 90; turn = 1 + h % 3; for (const k in G.runs) if (k[0] === 't' && k !== id) delete G.runs[k]; }
+  let old = null; if (!fresh && G.runs[id]) try { old = Loft.load(G.runs[id]); old.ways(old.hand[0]); old.won(); } catch { old = null; delete G.runs[id]; }
+  if (old) L = old; else { const seed = 1 + Math.floor(Math.random() * 1e9); if (n === 'e') L = Loft.endless(seed); else { L = Loft.level(day ? base : n, (G.slide ? SLIDE_DROPS : DROPS)[base - 1], (G.slide ? SLIDE_ALT : ALT)[base - 1]); if (day) { L.mirror(turn); L.daily = key; } L.r = rng(seed); L.n = n; } L.slide = G.slide; }
+  $('news').hidden = true; L.slide = G.slide; // a level already begun follows the chosen play style too
+  L.film = true; L.id = id; past = []; queued = null; hinted = false; sel = Math.max(0, L.hand.findIndex(Boolean)); tool = null; playing = true; $('home').hidden = true; $('hud').hidden = false; $('say').classList.remove('on');
+  $('lvt').textContent = L.endless ? 'endless score' : day ? "today's score" : `level ${n}, score`; calmAgain(); $('left').hidden = L.endless; board.yaw = Math.PI / 4; level(); hud(); board.show(L); measure();
+  if (L.slide && tip('slide')) ; else if (['s', 'i', 'm'].some(k => L.hand.some(b => b?.k === k) && tip(k))) ; else if (L.slide && tip('push')) ; else if (L.endless) tip('e'); else if (!(!L.slide && tip('first')) && !(n !== 1 && tip('turn'))) for (const k of ['p', 'b', 'w', 'd']) if (L.cols.some(c => c && c.s.some(b => b.k === k)) && tip(k)) break;
+  if (L.over()) finish();
+}
+/* the view as a level starts. The button to get back to it shows only once the view has been zoomed or moved */
+/* ---- hints for special blocks. In the 'auto' setting a block's hint goes once it has been used well LEARNED times,
+   and every hint is back while the player is losing (two losses in a row) ---- */
+const LEARNED = 4, KINDS = {
+  p: ['Parcel', 'Pop beside it to open it', 'Opens when a block beside it pops. A dark ribbon means it takes two pops.'],
+  b: ['Bell', 'Bring it down to the floor', 'Rings and leaves when it reaches the floor, so clear the blocks under it. Nothing can break it.'],
+  w: ['Wrapped block', 'Pop beside it to free it', 'Cannot match until a block beside it pops. Then it is an ordinary block.'],
+  d: ['Eclipse', 'Matches either of its colors', 'Has two colors and pops with either one. It counts toward the goal for both.'],
+  s: ['Spring', 'Goes under a stack and lifts it', 'Goes in under the first stack it runs into and lifts it. A stack at full height cannot be lifted.'],
+  i: ['Ink pot', 'Colors every block it touches', 'Turns every color block it touches into its own color, then stays as an ordinary block.'],
+  m: ['Comet', 'Smashes 3 blocks in its row', 'Flies level with the top of the first stack and smashes the first three blocks it meets. Bells are safe.'],
+  x: ['Popper', 'Clears the color blocks around it', 'Clears the color blocks all around where it lands. You get one for popping 5 or more in a turn.'],
+  r: ['Rainbow', 'Pops every color it touches', 'Pops each touching block and everything of that color joined to it. You get one for popping 8 or more in a turn.']
+}, DROPPED = { s: ['Goes under the top block and lifts it', 'Slips in under the top block of a column and lifts it.'], m: ['Smashes the top 3 blocks of a column', 'Smashes the top three blocks of a column. Bells are safe.'] };
+const about = (k, long) => !G.slide && DROPPED[k] ? DROPPED[k][+!!long] : KINDS[k][long ? 2 : 1], sample = k => face([{ k, c: k === 'i' ? 1 : 0, c2: 1, hp: 1 }]);
+const knows = k => (G.skill[k] || 0) >= LEARNED, wants = k => G.hints === 'on' || G.hints === 'auto' && (G.lost >= 2 || !knows(k));
+function bar() {
+  const held = L.hand.map(b => b?.k), mine = held[sel], ks = [];
+  if (KINDS[mine]) ks.push(mine); for (const k of held) if (KINDS[k] && !G.skill[k]) ks.push(k); for (const k of ['p', 'b', 'w', 'd']) if (L.cols.some(c => c && c.s.some(b => b.k === k))) ks.push(k);
+  const show = [...new Set(ks)].filter(wants).slice(0, 3); $('bar').hidden = !show.length; const id = show.join('') + G.slide; if (bar.id === id) return; bar.id = id;
+  $('bars').innerHTML = show.map(k => `<span><img alt="" src="${sample(k)}"><b>${KINDS[k][0]}</b> ${about(k)}</span>`).join('');
+}
+/* counts what each special block achieved this turn */
+function learn(before, steps) {
+  const good = {}; let used = null; for (const s of steps) {
+    if (s.t === 'land' && s.push && s.path && s.kind === 's') good.s = 1; if (s.t === 'comet') good.m = 1; if (s.t === 'ink' && s.ids.length) good.i = 1; if (s.t === 'fall' && s.bells.length) good.b = 1;
+    if (s.t === 'pop') { if (s.special && s.gone.length > 2) good[s.special] = 1; for (const id of [...s.gone, ...s.hits]) { const k = before.get(id); if ('pwd'.includes(k || '-')) good[k] = 1; } }
+  }
+  for (const k in good) G.skill[k] = Math.min(99, (G.skill[k] || 0) + 1);
+}
+$('barx').onclick = () => { G.hints = 'off'; save(); bar(); say('Block hints are off. The ? button still explains every block.', 4500); };
+$('guide').onclick = $('o-guide').onclick = () => { $('glist').innerHTML = Object.keys(KINDS).map(k => `<li><img alt="" src="${sample(k)}"><div><b>${KINDS[k][0]}</b>${about(k, true)}</div></li>`).join(''); $('guided').showModal(); $('guided').scrollTop = 0; };
+
+function level() { board.zoom = 1; board.panX = board.panY = 0; board.pitch = .8; board.dirty = true; $('see').hidden = true; }
+const moved = () => { $('see').hidden = Math.abs(board.zoom - 1) < .04 && Math.hypot(board.panX, board.panY) < 12; };
+$('see').onclick = level;
+function hud(goals = L.goals) { bar();
+  $('score').textContent = num(L.score); leftNow(); $('left').classList.toggle('low', !L.endless && L.left <= 3); $('goals').hidden = L.endless;
+  const was = [...$('goals').children].map(e => e.dataset.n);
+  $('goals').innerHTML = goals.map((g, i) => `<div class="goal${g.n <= 0 ? ' done' : was[i] !== undefined && +was[i] !== g.n ? ' hit' : ''}" data-n="${g.n}"><img alt="${{ c: 'blocks like this', p: 'parcels', b: 'bells' }[g.k]}" src="${face([{ k: g.k, c: g.c || 0, hp: 1 }])}">${g.n > 0 ? g.n : '✓'}</div>`).join('');
+  $('hand').innerHTML = L.hand.map((b, i) => `<button data-h="${i}" aria-pressed="${i === sel}" aria-label="Block ${i + 1}${b ? { s: ', spring', i: ', ink pot', m: ', comet', x: ', popper', r: ', rainbow' }[b.k] || '' : ''}">${b ? `<img alt="" src="${face([b])}">` : ''}</button>`).join('');
+  $('tools').querySelectorAll('button').forEach(b => { const t = b.dataset.tool; b.disabled = G.coins < PRICE[t] || t === 'undo' && !past.length; b.setAttribute('aria-pressed', tool === t); }); 
+}
+function leftNow() { $('leftn').textContent = L.left; $('rate').innerHTML = L.endless ? '' : pip(L.left ? stars(L) : 0); }
+function float(text, at) { const [x, y] = board.screen(...at), e = document.createElement('div'); e.className = 'pts'; e.textContent = text; document.body.append(e); const X = Math.max(8, Math.min(innerWidth - e.offsetWidth - 8, x - e.offsetWidth / 2)); e.animate([{ transform: `translate(${X}px,${y - 20}px) scale(.6)`, opacity: 0 }, { transform: `translate(${X}px,${y - 46}px) scale(1.1)`, opacity: 1, offset: .25 }, { transform: `translate(${X}px,${y - 92}px)`, opacity: 0 }], { duration: 1000, easing: 'ease-out' }).onfinish = () => e.remove(); }
+const tell = (k, s) => {
+  if (k === 'land') snd.tap('down', 1); else if (k === 'comet') snd.key('whoosh'); else if (k === 'ink') snd.key('splash'); else if (k === 'bell') { G.rec.bell += s.bells.length; snd.key('bell'); }
+  else if (k === 'pop') { G.rec.pop += s.gone.length; G.rec.chain = Math.max(G.rec.chain, s.chain); snd.tap('big', Math.min(11, 2 + s.chain * 2)); if (s.hits.length) snd.key('crack'); if (s.pts) float(s.chain > 1 ? `Chain ${s.chain}! +${s.pts}` : '+' + s.pts, s.at); navigator.vibrate?.(s.chain > 1 ? 30 : 14); }
+};
+const keep = () => { const o = L.save(); delete o.film; G.runs[L.id] = o; save(); };
+async function move(f) { // one turn: play it, act it out, then see where things stand
+  const was = L.save(), boxes = o => o.goals.find(g => g.k === 'p')?.n || 0, b0 = boxes(L), before = new Map(L.cols.flatMap(c => c ? c.s.map(q => [q.id, q.k]) : [])), steps = f(); if (!steps) return false; learn(before, steps); G.rec.parcel += b0 - boxes(L); busy = true; hinted = false; board.aim(null); board.hint(null); past.push(was); if (past.length > 12) past.shift(); tool = null; if (!L.won()) keep(); leftNow();
+  try { await board.act(steps, tell); } finally { busy = false; } if (!L.hand[sel]) sel = L.hand.findIndex(Boolean); hud(); ['x', 'r', 's', 'i', 'm'].some(k => L.hand.some(b => b?.k === k) && tip(k));
+  if (L.won() || L.over()) { finish(); return true; }
+  // a tap made while things were still moving counts now
+  const q = queued; queued = null; if (q && playing && performance.now() - q.t < 4000) place(wayAt(q.x, q.y)); return true;
+}
+function place(v) { // v is a move from wayAt
+  if (busy || !v) return; if (v.no) { snd.key('no'); return say(L.slide ? 'No row leads there now. Try an arrow at the edge.' : 'That column is full.', 2200); }
+  move(() => L.drop(sel, v.i, v.lane));
+}
+function finish() {
+  // the screen is held until the window is up, so nothing can be played or counted twice
+  busy = true; queued = null; board.aim(null); const e = $('end'), up1 = (ms, st = 0) => { const open = () => { if (!hurry) return; hurry = null; clearTimeout(t); busy = false; e.showModal(); for (let i = 0; i < st; i++) setTimeout(() => e.open && snd.key('*' + i), still() ? 0 : 420 + i * 260); }, t = setTimeout(open, ms); hurry = open; }, b = (t, f, go) => { const x = document.createElement('button'); x.className = 'btn' + (go ? ' go' : ''); x.textContent = t; x.onclick = () => { e.close(); f(); }; return x; };
+  $('est').innerHTML = '';
+  if (L.won()) { delete G.runs[L.id]; G.lost = 0; } else if (!L.endless) G.lost++;
+  if (L.won() && L.daily) {
+    const first = G.day !== L.daily, st = stars(L), pay = first ? DAYPAY : 3; if (first) { G.day = L.daily; G.rec.days++; } G.coins += pay; const up = earnPoints(L.score); save(); snd.key('win'); board.cheer(); celebrate(G.cel);
+    $('et').textContent = "Today's loft is done"; $('est').innerHTML = medals(st); $('ep').textContent = `${num(L.score)} points with ${many(L.left, 'block')} to spare. You earned ${pay} coins.${up} A new loft comes tomorrow.`; $('eb').replaceChildren(b('Play it again', () => start('t', true)), b('Menu', home, true)); return up1(still() ? 200 : 2300, st);
+  }
+  if (L.won()) {
+    const n = L.n, st = stars(L), old = G.best[n] || 0, pay = old ? Math.max(3, (st - old) * 10) : 20 + st * 10; G.coins += pay; G.best[n] = Math.max(old, st); const up = earnPoints(L.score); save(); snd.key('win'); board.cheer(); celebrate(G.cel);
+    $('et').textContent = `Level ${n} complete`; $('est').innerHTML = medals(st); $('ep').textContent = `${num(L.score)} points with ${many(L.left, 'block')} to spare. You earned ${pay} coins.${up} You have ${num(G.coins)}.`;
+    $('eb').replaceChildren(b('Menu', home), b('Replay', () => start(n, true)), b(`Level ${n + 1}`, () => start(n + 1), true)); return up1(still() ? 200 : 2300, st);
+  }
+  snd.key('lose');
+  if (L.endless) {
+    const pay = Math.min(500, Math.floor(L.score / 60)), best = L.score > G.high; G.coins += pay; G.high = Math.max(G.high, L.score); delete G.runs.e; const up = earnPoints(Math.floor(L.score / 4)); save();
+    $('et').textContent = best ? 'New best score' : L.stuck() ? 'The loft is full' : 'Game ended'; $('ep').textContent = `${num(L.score)} points with ${many(L.drops, 'block')}. Best: ${num(G.high)}. You earned ${pay} coins.${up}`; $('eb').replaceChildren(b('Menu', home), b('Play again', () => start('e', true), true)); return up1(500);
+  }
+  const full = L.stuck(), n = L.n, buttons = [b('Menu', () => { delete G.runs[L.id]; save(); home(); }), b('Try again', () => start(n, true), G.coins < 25)];
+  if (!full) { const x = b('5 more blocks, 25 coins', () => { G.coins -= 25; L.left += 5; past = []; keep(); hud(); }, true); x.disabled = G.coins < 25; buttons.push(x); }
+  else if (past.length) { const x = b('Undo, 10 coins', () => useUndo(), true); x.disabled = G.coins < 10; buttons.push(x); }
+  $('et').textContent = full ? 'No row is open' : 'Out of blocks'; const to = L.goals.filter(g => g.n > 0).map(g => g.k === 'c' ? many(g.n, 'block') + ' in the goal color' : many(g.n, g.k === 'p' ? 'parcel' : 'bell')).join(' and ');
+  $('ep').textContent = `Still to go: ${to}. You have ${num(G.coins)} coins.`; $('eb').replaceChildren(...buttons); up1(500);
+}
+/* Back or Escape on the results goes to the menu */
+const leaveEnd = () => $('eb').querySelectorAll('button').forEach(b => { if (b.textContent === 'Menu') b.click(); });
+$('end').addEventListener('cancel', e => { e.preventDefault(); leaveEnd(); });
+
+/* ---- paid help ---- */
+function useUndo() { G.coins -= PRICE.undo; L = Loft.load(past.pop()); L.film = true; hinted = false; if (!L.hand[sel]) sel = 0; board.show(L); keep(); hud(); }
+$('tools').onclick = async e => {
+  const t = e.target.closest('button')?.dataset.tool; if (!t || busy || G.coins < PRICE[t]) return; snd.key();
+  if (t === 'hint') { const b = hinted || L.best(); if (!b) return; if (!hinted) { G.coins -= 5; save(); } tool = null; sel = b.h; hud(); hinted = b; board.hint(b, L.hand[b.h]); say(b.push ? 'This one goes in underneath. Start it from the yellow arrow.' : b.move ? 'Push this block in from the yellow arrow.' : b.hit ? 'Send the comet through these blocks.' : L.slide ? 'Slide this block in from a yellow arrow.' : 'Drop this block on the yellow square.', 3500); }
+  else if (t === 'undo' && past.length) useUndo();
+  else if (t === 'swap') { if (!L.hand.some(b => b.k === 'c')) return say('Your blocks are all special. Use one first.', 2500); G.coins -= 5; past.push(L.save()); L.redeal(); hinted = false; board.hint(null); keep(); hud(); }
+  else if (t === 'hammer') { tool = tool ? null : t; hud(); if (tool) say('Tap any block to remove it. Bells are too tough.', 4000); }
+};
+const smash = async d => { if (!d?.id) return; const got = await move(() => { const s = L.hammer(d.col, d.y); if (s) G.coins -= 15; return s; }); if (!got) { snd.key('no'); say('Bells are too tough for the hammer.', 2000); } };
+
+/* ---- touch: tap to drop, drag to turn, pinch to zoom, or drag a block from the hand ---- */
+const P = new Map(); let turned = false, pinch = 0, pull = null; const gl = $('gl');
+const wayAt = (x, y) => { const b = L.hand[sel], d = board.pick(x, y), n = d ? d.lane ?? -1 : board.nearGate(x, y); if (n >= 0) return L.way(n, b); return d ? L.wayTo(d.col, d.y, b) || { no: true, i: d.col } : null; }; // an arrow stands for its row's move
+const aimAt = v => board.aim(v && !v.no ? v : null, L.hand[sel]), sameWay = (a, b) => a === b || !!a && !!b && a.i === b.i && a.y === b.y && a.lane === b.lane;
+gl.onpointerdown = e => { if (!playing) return; if (hurry) return hurry(); gl.setPointerCapture?.(e.pointerId); P.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY }); if (P.size === 1) { turned = false; if (!busy && !tool) aimAt(wayAt(e.clientX, e.clientY)); } else { turned = true; pinch = 0; board.aim(null); } };
+gl.onpointermove = e => {
+  if (!playing) return; const p = P.get(e.pointerId); if (!p) { if (e.pointerType === 'mouse' && !busy && !tool && !P.size) hover(e); return; }
+  const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY;
+  if (P.size === 2) { const [a, b] = [...P.values()], d = Math.hypot(a.x - b.x, a.y - b.y); board.pan(dx / 2, dy / 2); if (pinch) { board.zoom = Math.max(.7, Math.min(2.2, board.zoom * d / pinch)); board.dirty = true; } pinch = d; moved(); return; }
+  if (!turned && Math.hypot(p.x - p.x0, p.y - p.y0) > 14) { turned = true; board.aim(null); } if (turned) board.turn(dx, dy);
+};
+let over; function hover(e) { const v = wayAt(e.clientX, e.clientY); if (over === undefined || !sameWay(v, over)) { over = v; aimAt(v); } }
+const up = e => { const p = P.get(e.pointerId); P.delete(e.pointerId); if (!p || !playing) return; pinch = 0; if (turned || P.size || e.type === 'pointercancel') return board.aim(null); if (busy) { queued = { x: e.clientX, y: e.clientY, t: performance.now() }; return; } if (tool) return smash(board.pick(e.clientX, e.clientY)); const v = wayAt(e.clientX, e.clientY); board.aim(null); over = undefined; place(v); };
+gl.onpointerup = gl.onpointercancel = up; gl.onpointerleave = () => { if (!P.size && playing) board.aim(null); over = undefined; };
+gl.addEventListener('wheel', e => { if (playing) { board.zoom = Math.max(.7, Math.min(2.2, board.zoom * (1 - e.deltaY * .001))); board.dirty = true; moved(); } }, { passive: true });
+const choose = i => { if (!L.hand[i]) return; sel = i; over = undefined; if (!busy) board.hint(null); tool = null; snd.tap('up'); $('hand').querySelectorAll('button').forEach((b, k) => b.setAttribute('aria-pressed', k === i)); if (!busy) bar(); $('tools').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', false)); };
+$('hand').onpointerdown = e => { const b = e.target.closest('button'); if (!b) return; $('hand').setPointerCapture(e.pointerId); choose(+b.dataset.h); pull = { x: e.clientX, y: e.clientY, on: false }; };
+$('hand').onpointermove = e => { if (!pull || busy) return; if (!pull.on && Math.hypot(e.clientX - pull.x, e.clientY - pull.y) < 24) return; pull.on = true; const lift = e.pointerType === 'mouse' ? 0 : 44, v = wayAt(e.clientX, e.clientY - lift); if (!sameWay(v, pull.v)) { pull.v = v; aimAt(v); } };
+$('hand').onpointerup = () => { const q = pull; pull = null; if (q?.on) { board.aim(null); place(q.v); } }; $('hand').onpointercancel = () => { pull = null; board.aim(null); };
+$('hand').onclick = e => { const b = e.target.closest('button'); if (b && e.detail === 0) choose(+b.dataset.h); };
+$('tl').onclick = () => board.spin(-1); $('tr').onclick = () => board.spin(1); $('back').onclick = () => { if (!busy) { snd.key(); home(); } };
+addEventListener('keydown', e => { if (!playing || document.querySelector('dialog[open]')) return; if ('123'.includes(e.key)) choose(+e.key - 1); else if (e.key === 'ArrowLeft') board.spin(-1); else if (e.key === 'ArrowRight') board.spin(1); });
+
+/* ---- start over: two taps, so it never happens by accident ---- */
+let sure = 0; function calmAgain() { sure = 0; $('again').textContent = L.endless ? 'End' : 'Restart'; }
+$('again').onclick = () => { if (busy) return; if (!sure) { sure = setTimeout(calmAgain, 2500); $('again').textContent = 'Sure?'; return; } clearTimeout(sure); if (L.endless) { calmAgain(); return finish(); } start(L.daily ? 't' : L.n, true); };
+
+/* ---- records ---- */
+$('recs').onclick = () => {
+  const k = G.rank, a = needFor(k), z = needFor(k + 1); $('rt').firstChild.textContent = `Rank ${k}`; $('rpts').textContent = `${num(G.pts)} points`;
+  $('rbar').firstChild.style.width = Math.min(100, (G.pts - a) / (z - a) * 100) + '%'; $('rnext').textContent = `${num(Math.max(0, z - G.pts))} points to rank ${k + 1}, which pays ${rankPay(k + 1)} coins.`;
+  $('rlist').innerHTML = [['Levels finished', done()], ['Levels with three stars', Object.values(G.best).filter(x => x === 3).length], ['Best endless score', G.high], ["Today's lofts finished", G.rec.days], ['Blocks popped', G.rec.pop], ['Longest chain', G.rec.chain], ['Bells rung', G.rec.bell], ['Parcels opened', G.rec.parcel]].map(([t, v]) => `<li><b>${num(v)}</b>${t}</li>`).join(''); $('recd').showModal();
+};
+
+/* ---- move progress by code, as in Tilework. Loading only ever adds ---- */
+$('mcopy').onclick = async () => { const { best, coins, own, pts, high, rec, day } = G, code = 'TL1.' + btoa(JSON.stringify({ best, coins, own, pts, high, rec, day })); try { await navigator.clipboard.writeText(code); $('mmsg').textContent = 'Copied. Paste it here on the other device.'; } catch { $('mcode').value = code; $('mcode').select(); $('mmsg').textContent = 'Copy the selected code above.'; } };
+$('mload').onclick = () => {
+  let d; try { const t = $('mcode').value.replace(/\s+/g, ''); if (!t.startsWith('TL1.') || t.length > 2e5) throw 0; d = JSON.parse(atob(t.slice(4))); if (!d || typeof d.best !== 'object' || !Array.isArray(d.own)) throw 0; } catch { return $('mmsg').textContent = 'That code is not complete. Copy it again and paste all of it.'; }
+  const n = (v, top = 1e9) => Number.isFinite(v) && v > 0 ? Math.min(top, Math.floor(v)) : 0; for (const k in d.best) if (/^[1-9]\d{0,4}$/.test(k) && n(d.best[k], 3)) G.best[k] = Math.max(G.best[k] || 0, n(d.best[k], 3));
+  G.own = [...new Set([...G.own, ...d.own.filter(i => Object.values(CATS).some(c => c.some(x => x.id === i)))])]; G.coins = Math.max(G.coins, n(d.coins)); G.high = Math.max(G.high, n(d.high)); G.pts = Math.max(G.pts, n(d.pts, 1e8)); G.rank = Math.max(G.rank, rankOf(G.pts)); if (d.day === today()) G.day = d.day; for (const k in G.rec) G.rec[k] = Math.max(G.rec[k], n(d.rec?.[k]));
+  save(); home(); $('mcode').value = ''; $('mmsg').textContent = `Loaded. You now have ${done()} levels finished and ${num(G.coins)} coins.`;
+};
+
+/* ---- level list ---- */
+let page = 0; const PER = 40;
+function map() { const from = page * PER + 1; $('mt').textContent = `Levels ${from} to ${from + PER - 1}`; $('mapp').textContent = `You have finished ${done()}. You can skip up to two unfinished levels.`; $('prev').disabled = !page; $('grid').innerHTML = Array.from({ length: PER }, (_, k) => { const n = from + k, b = G.best[n]; return `<button data-n="${n}" ${canPlay(n) ? '' : 'disabled'} class="${canPlay(n) && !b ? 'open' : ''}" aria-label="Level ${n}">${n}<small>${b ? pip(b) : G.runs[n] ? 'Started' : canPlay(n) ? 'Play' : ''}</small></button>`; }).join(''); }
+$('map').onclick = () => { page = Math.floor((next() - 1) / PER); map(); $('mapd').showModal(); }; $('prev').onclick = () => { page--; map(); }; $('later').onclick = () => { page++; map(); };
+$('grid').onclick = e => { const n = +e.target.closest('button')?.dataset.n; if (n && canPlay(n)) { $('mapd').close(); start(n); } };
+
+/* ---- shop, laid out like Tilework's ---- */
+let tab = 'set'; const listOf = c => c === 'set' ? SETS : CATS[c], kindOf = id => SETS.some(s => s.id === id) ? 'set' : Object.keys(CATS).find(c => CATS[c].some(x => x.id === id));
+const has = x => !x.price || G.own.includes(x.id), parts = s => Object.entries(s.of).map(([c, id]) => [c, item(c, id)]), setCost = s => Math.ceil(parts(s).filter(([, x]) => !has(x)).reduce((a, [, x]) => a + x.price, 0) * .8 / 5) * 5;
+const costOf = (x, c) => c === 'set' ? setCost(x) : has(x) ? 0 : x.price, inUse = (x, c) => c === 'set' ? parts(x).every(([k, p]) => G[k] === p.id) : G[c] === x.id;
+const trio = [0, 2, 1].map(c => ({ k: 'c', c })), KIND = { bg: 'Background', skin: 'Blocks', snd: 'Sound', pal: 'Colors', cel: 'Win effect' };
+function pic(x, c) {
+  const of = { ...G, ...(c === 'set' ? x.of : { [c]: x.id }) }, cels = c === 'cel' || c === 'set' && !x.of.skin && !x.of.pal;
+  if (c === 'bg') return `<span class="pic${x.ink ? ' dim' : ''}" data-bg="${x.id}"></span>`; if (c === 'snd') return `<span class="pic">${icon(x.i)}</span>`;
+  if (c === 'cel') return x.paint ? `<span class="pic" style="background-image:url(${cheer.still(x.id, lookNow().hex)})"></span>` : `<span class="pic">${x.m.slice(0, 2).map(icon).join('')}</span>`;
+  const list = c === 'pal' ? [...trio, ...[3, 4, 5].map(c => ({ k: 'c', c }))] : trio;
+  return `<span class="pic"${c === 'set' ? ` data-bg="${of.bg}"` : ''}><img alt="" src="${face(list, lookNow(of), c === 'pal' ? 330 : 240, 108)}"></span>`;
+}
+let shown = null;
+function goods(msg = '') {
+  $('bal').textContent = num(G.coins) + ' coins'; $('shopmsg').textContent = msg; $('tabs').querySelectorAll('button').forEach(b => b.setAttribute('aria-selected', b.dataset.t === tab));
+  const card = x => { const cost = costOf(x, tab), on = !cost && inUse(x, tab); return `<button class="item" data-try="${x.id}" aria-pressed="${x.id === shown}">${pic(x, tab)}<strong>${x.name}</strong><span class="tag${on ? ' on' : cost && G.coins >= cost ? ' can' : ''}">${on ? 'In use' : cost ? num(cost) + ' coins' : 'Yours'}</span></button>`; };
+  const all = listOf(tab), old = all.filter(x => !x.n); $('goods').innerHTML = all.filter(x => x.n).map(card).join('') + (old.length ? `<h3>Classics<small>Lighter themes from the first shop</small></h3>${old.map(card).join('')}` : '');
+  $('goods').querySelectorAll('[data-bg]').forEach(p => wallpaper(p, item('bg', p.dataset.bg), p.children.length ? .6 : 1, '190px')); if (demo) demo.dirty = true;
+}
+function buy(id) {
+  const c = kindOf(id), x = listOf(c).find(x => x.id === id), cost = costOf(x, c); let msg = '';
+  if (cost) { if (G.coins < cost) { snd.key('no'); return $('shopmsg').textContent = `You need ${num(cost - G.coins)} more coins.`; } G.coins -= cost; for (const p of c === 'set' ? parts(x).map(p => p[1]) : [x]) if (!has(p)) G.own.push(p.id); snd.key('coin'); msg = `${x.name} is yours and in use.`; }
+  if (c === 'set') for (const [k, p] of parts(x)) G[k] = p.id; else G[c] = x.id; const y = $('goods').scrollTop; save(); dress(); home(); goods(msg); $('goods').scrollTop = y; label(); if (cost && !still()) celebrate(G.cel, $('mock'));
+}
+/* the item on show at the front of the shop, and its button */
+function label() { const c = kindOf(shown), x = listOf(c).find(x => x.id === shown), of = c === 'set' ? x.of : { [c]: shown }, cost = costOf(x, c), b = $('lbuy'); $('lt').textContent = x.name; b.disabled = !cost && inUse(x, c) || G.coins < cost; b.textContent = !cost ? inUse(x, c) ? 'In use' : 'Use' : G.coins < cost ? `${num(cost - G.coins)} short` : `Buy, ${num(cost)}`; $('mlist').innerHTML = c === 'set' ? Object.keys(KIND).filter(k => k in of).map(k => `<li data-k="${k}">${item(k, of[k]).name}</li>`).join('') : `<li>${KIND[c]}</li>`; $('goods').querySelectorAll('.item').forEach(e => e.setAttribute('aria-pressed', e.dataset.try === shown)); }
+function peek(id, quiet) { const c = kindOf(id), x = listOf(c).find(x => x.id === id); shown = id; peek.on = { ...G, ...(c === 'set' ? x.of : { [c]: id }) }; peek.c = c; $('shopmsg').textContent = ''; label(); show(quiet); }
+$('shop').onclick = () => { tab = 'set'; shown = SETS[0].id; $('store').showModal(); goods(); $('goods').scrollTop = $('tabs').scrollLeft = 0; peek(shown, true); };
+$('tabs').onclick = e => { const t = e.target.closest('[data-t]')?.dataset.t; if (t && t !== tab) { tab = t; goods(); $('goods').scrollTop = 0; e.target.closest('[data-t]').scrollIntoView({ inline: 'center', block: 'nearest' }); } };
+$('goods').onclick = e => { const t = e.target.closest('[data-try]')?.dataset.try; if (t) peek(t); };
+
+/* a tiny loft wearing the item plays one chain by itself, then the win effect */
+let turnNo = 0;
+const fitDemo = () => { const m = $('mock'); demo.frame(m.clientWidth, m.clientHeight, { x: 0, y: 0, w: m.clientWidth, h: m.clientHeight - Math.min(90, m.clientHeight * .28) }); };
+async function show(quiet) {
+  const me = ++turnNo, on = peek.on, t = item('bg', on.bg), m = $('mock'), wait = ms => new Promise(r => setTimeout(r, ms)), ok = () => me === turnNo && $('store').open, now = k => $('mlist').querySelectorAll('li').forEach(l => l.classList.toggle('now', l.dataset.k === k));
+  $('fx')?.remove(); wallpaper(m, t, .6, '190px'); demo ||= new Board(small()); demo.root.visible = true; demo.calm = still();
+  const D = new Loft(3); Object.assign(D, { w: 3, colors: 6, film: true, endless: false, left: 99, goals: [], cols: [[0, 1], [2], [4, 3], [1], [2, 0], [3], [5], [4, 0], [1]].map(s => ({ b: 0, s: s.map(c => D.make('c', c)) })), hand: [D.make('c', 2), D.make('c', 0), D.make('c', 0)] });
+  demo.look = lookNow(on); demo.theme = t; demo.yaw = .75; demo.pitch = .62; demo.show(D); fitDemo(); now(''); if (quiet) return;
+  const tellD = (k, s) => { if (!ok()) return; if (k === 'land') { now('snd'); snd.tap('down', 2, on.snd, true); } else if (k === 'pop') snd.tap('big', 5, on.snd, true); };
+  // a win effect or a background shows at once, without waiting for the chain
+  if (!['cel', 'bg'].includes(peek.c)) { await wait(350); for (const [h, i] of [[0, 1], [1, 0], [2, 3]]) { if (!ok()) return; const steps = D.drop(h, i); if (steps) await demo.act(steps, tellD); await wait(200); } }
+  if (!ok() || !['cel', 'set'].includes(peek.c)) return; now('cel'); if (still()) $('shopmsg').textContent = 'Movement is set to calm, so win effects stay off.'; else { demo.cheer(); celebrate(on.cel, m, demo.look.hex); } await wait(3800); if (ok()) now('');
+}
+$('lagain').onclick = () => { $('shopmsg').textContent = ''; show(); }; $('lbuy').onclick = () => buy(shown);
+$('store').addEventListener('close', () => { turnNo++; if ($('mock').contains($('fx'))) $('fx').remove(); if (demo) demo.root.visible = false; });
+
+/* sets the stage for one win effect's show(), then clears it away (from Tilework) */
+function celebrate(id, stage, colors = lookNow().hex) {
+  if (still()) return; $('fx')?.remove(); const fx = document.createElement('div'), W = stage ? stage.clientWidth : innerWidth, H = stage ? stage.clientHeight : innerHeight, it = item('cel', id) || CELS[0]; fx.id = 'fx'; fx.setAttribute('aria-hidden', 'true'); (stage || document.body).append(fx);
+  if (it.paint) { // drawn at a steady size, so big tablets stay smooth
+    const c = document.createElement('canvas'), q = Math.min(1, 800 / Math.max(W, H)), g = c.getContext('2d'), t0 = performance.now(); c.width = W * q; c.height = H * q; fx.append(c);
+    const run = () => { const t = (performance.now() - t0) / 1000; if (!fx.isConnected) return; if (t > cheer.LONG) return fx.remove(); cheer.paint(it.id, g, t, c.width, c.height, colors); requestAnimationFrame(run); }; return run();
+  }
+  const add = html => { fx.insertAdjacentHTML('beforeend', html); return fx.lastElementChild; }, n = v => +v.toFixed(3);
+  const k = {
+    W, H, R: (a, b) => a + Math.random() * (b - a),
+    put(pic, z, sec, wait, f, steps = 24) { const e = add(`<svg viewBox="0 0 60 60" width="${n(z)}" height="${n(z)}">${pic.replace(/^<svg[^>]*>|<\/svg>$/g, '')}</svg>`); e.animate(Array.from({ length: steps + 1 }, (_, i) => { const { x, y, r = 0, s = 1, sx = 1, o = 1 } = f(i / steps); return { transform: `translate(${n(x - z / 2)}px,${n(y - z / 2)}px) rotate(${n(r)}deg) scale(${n(s * sx)},${n(s)})`, opacity: n(Math.max(0, Math.min(1, o))) }; }), { duration: sec * 1000, delay: wait * 1000, fill: 'forwards' }); e.style.opacity = 0; },
+    wide(pic, sec, frames) { add(`<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">${pic}</svg>`).animate(frames, { duration: sec * 1000, fill: 'both', easing: 'ease-in-out' }); },
+    shake(sec) { (stage ? $('gl2') : gl).animate(Array.from({ length: Math.round(sec * 22) }, (_, i) => ({ transform: i % 2 ? `translate(${n(k.R(-3, 3))}px,${n(k.R(-4, 4))}px)` : 'none' })), { duration: sec * 1000 }); }
+  };
+  it.show(k); setTimeout(() => fx.remove(), 4600);
+}
+
+/* ---- settings ---- */
+const VOL = [[.45, 'Quiet'], [1, 'Normal'], [1.8, 'Loud']], yes = b => b ? 'On' : 'Off';
+function settings() { $('o-sound').textContent = yes(G.sound); $('o-vol').textContent = (VOL.find(v => v[0] === G.vol) || VOL[1])[1]; $('o-signs').textContent = yes(G.signs); $('o-calm').textContent = yes(G.calm); $('o-hints').textContent = { auto: 'When needed', on: 'Always', off: 'Off' }[G.hints] || 'When needed'; $('o-style').textContent = G.slide ? 'Slide in' : 'Drop in'; }
+$('opts').onclick = () => { settings(); if (app) { $('link').value = app.link(); $('lmsg').textContent = !$('newver').hidden ? 'An update is ready on the main menu.' : $('link').value ? '' : 'No link yet. The game works fine without one.'; } $('setd').showModal(); $('setd').scrollTop = 0; };
+const flip = f => () => { f(); save(); dress(); settings(); snd.tap('down'); };
+$('o-sound').onclick = flip(() => G.sound = !G.sound); $('o-vol').onclick = flip(() => G.vol = VOL[(VOL.findIndex(v => v[0] === G.vol) + 1) % 3][0]); $('o-style').onclick = flip(() => G.slide = !G.slide); $('o-hints').onclick = flip(() => { G.hints = { auto: 'on', on: 'off', off: 'auto' }[G.hints] || 'auto'; if (G.hints === 'auto') G.skill = {}; }); $('o-signs').onclick = flip(() => G.signs = !G.signs); $('o-calm').onclick = flip(() => G.calm = !G.calm);
+
+/* ---- updates, in the Android app only. The app downloads and checks them; this is just the buttons ---- */
+if (app) {
+  $('upd').hidden = false; if (app.fixed()) { $('updp').textContent = 'The game looks for updates each time it opens.'; $('link').hidden = $('lclear').hidden = true; $('lsave').textContent = 'Check now'; } const NOTE = { ready: 'An update is ready. Tap it on the main menu, or it installs the next time you open the game.', newapp: 'There is a newer Tumbleloft app. This update needs it, so ask for the new APK.', same: 'You have the latest version.', offline: 'Could not reach that link. Check the internet connection and that the repository is public.', empty: 'That repository has no Tumbleloft update in it yet. The link is saved and will be checked again.', bad: 'That update was not signed by this game\'s owner, so it was ignored.', link: 'That is not a GitHub repository link. It should look like https://github.com/name/repository' };
+  window.updateReady = () => { $('newver').hidden = false; if (!playing) measure(); }; // same contract as Tilework and Sling Sled
+  window.updateNote = s => { $('lmsg').textContent = NOTE[s] || ''; };
+  $('lsave').onclick = () => { if (app.fixed()) { $('lmsg').textContent = 'Checking'; return app.check(); } const v = $('link').value.trim(); $('lmsg').textContent = 'Checking'; if (!app.setLink(v)) $('lmsg').textContent = v ? NOTE.link : 'Paste a link first.'; }; $('lclear').onclick = () => { $('link').value = ''; app.setLink(''); $('lmsg').textContent = 'Link removed.'; };
+  $('newver').onclick = () => { save(); $('newver').textContent = 'Updating'; location.href = 'apply-update'; };
+}
+/* the tablet's Back button: closes what is open, then the level, then the game */
+window.goBack = () => { const d = [...document.querySelectorAll('dialog[open]')].pop(); if (d) { if (d.id === 'end') leaveEnd(); else d.close(); return true; } if (playing) { if (!busy) home(); return true; } return false; };
+
+document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => b.closest('dialog').close());
+addEventListener('click', e => { if (e.target.closest('button:not([data-tool],[data-h],[data-try],[data-id])')) snd.key(); }, true); addEventListener('pointerup', () => snd.wake());
+addEventListener('resize', () => { measure(); if (demo && $('store').open) fitDemo(); }); document.addEventListener('visibilitychange', () => { if (document.hidden) { snd.hush(); save(); } });
+gl.addEventListener('webglcontextrestored', () => { board.dirty = board.stale = true; });
+matchMedia('(prefers-reduced-motion:reduce)').addEventListener?.('change', () => { board.calm = still(); });
+window.__t = { get G() { return G; }, set G(v) { G = v; }, get L() { return L; }, get busy() { return busy; }, board, start, home, place: (i, lane = -1, h = sel) => { sel = h; const b = L.hand[h]; place(L.ways(b).find(v => v.i === i && v.lane === lane) || L.wayTo(i, undefined, b) || L.ways(b)[0]); }, dress, save, face, buy, finish };
+/* after an update, says so once on the menu until it is tapped or a game is started */
+if (G.ver !== VERSION) { if (G.ver || Object.keys(G.best).length || Object.keys(G.runs).length) { $('news').textContent = `Updated to ${VERSION}. ${NEWS}`; $('news').hidden = false; } G.ver = VERSION; save(); }
+$('news').onclick = () => { $('news').hidden = true; measure(); };
+dress(); home(); requestAnimationFrame(loop); app?.ok?.(VERSION);
