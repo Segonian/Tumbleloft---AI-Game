@@ -1,0 +1,140 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Tumbleloft</title>
+<link rel="icon" href="data:,">
+<meta name="claude:search" content="Tumbleloft, a 3D color block puzzle game. Slide glossy blocks in from the edges of a floating loft you can spin, or drop them from above, and three or more of a color touching in any direction pop. Free bells, open parcels and unwrap blocks across 300 levels, or play endless. A coin shop sells backgrounds, block shapes, sounds, colors and win effects. The board floats in a dark void with slow ribbons of color. Made for tablets, with touch controls.">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover,user-scalable=no">
+<style>
+@font-face{font-family:Rubik;src:url(rubik.woff2) format('woff2');font-weight:300 900;font-display:swap}
+:root{color-scheme:dark;--bg:#0b0918;--deep:#2c2459;--well:#1a1538;--line:#8273d6;--soft:#ddd7ff;--sun:#ffd23f;--ink:#1c1636;--t:env(safe-area-inset-top,0px);--b:env(safe-area-inset-bottom,0px);--l:env(safe-area-inset-left,0px);--r:env(safe-area-inset-right,0px)}
+*{box-sizing:border-box;min-width:0;-webkit-tap-highlight-color:transparent}
+html,body{height:100%;margin:0;overflow:hidden;overscroll-behavior:none}
+body{background:var(--bg);background-size:260px;color:#fff;font:500 16px/1.4 Rubik,system-ui,sans-serif;user-select:none;-webkit-user-select:none}
+h1,h2,p,ul{margin:0}
+button,input{font:inherit;color:inherit}
+button{cursor:pointer;touch-action:manipulation}
+.btn{min-height:48px;border:0;border-radius:14px;background:var(--deep);color:#fff;font-weight:600;padding:6px 16px;box-shadow:inset 0 -4px 0 #0004;transition:transform .1s}
+.btn:active:not(:disabled){transform:translateY(2px)}.btn:disabled{opacity:.55;cursor:default}
+.go{background:var(--sun);color:var(--ink)}
+:focus-visible{outline:3px solid #fff;outline-offset:2px}
+[hidden]{display:none!important}
+#void{position:fixed;inset:0;width:100%;height:100%;pointer-events:none}
+#gl{position:fixed;inset:0;width:100%;height:100%;touch-action:none;display:block}
+@media (prefers-reduced-motion:reduce){*,*::before,*::after{animation:none!important;transition:none!important}}
+.calm *{animation:none!important;transition:none!important}
+</style>
+</head>
+<body>
+<canvas id="void" aria-hidden="true" hidden></canvas>
+<canvas id="gl" aria-label="The loft. Tap an arrow or a column to send in the chosen block. Drag to turn."></canvas>
+
+<style>
+#home{position:fixed;inset:0;display:grid;grid-template:"top" auto "art" 1fr "menu" auto/minmax(0,1fr);padding:calc(18px + var(--t)) calc(18px + var(--r)) calc(18px + var(--b)) calc(18px + var(--l));gap:12px;pointer-events:none;justify-items:center}
+#home button{pointer-events:auto}
+#top{text-align:center;display:grid;justify-items:center;gap:10px}
+#title{font-weight:900;font-size:clamp(42px,10.5vmin,84px);line-height:1;letter-spacing:-.02em;display:flex}
+#title span{display:grid;place-items:center;color:#fff;-webkit-text-stroke:clamp(6px,1.5vmin,12px) var(--deep);paint-order:stroke fill;transform:translateY(calc(sin(var(--i)*1.3)*.06em)) rotate(calc(sin(var(--i)*2.1)*4deg))}
+.purse{background:var(--deep);border-radius:99px;padding:6px 16px;font-weight:700;display:flex;gap:16px}
+.purse i{font-style:normal;color:var(--sun)}
+#art{width:100%}
+#menu{width:min(560px,100%);display:grid;grid-template-columns:1fr 1fr;gap:10px}
+#menu .btn{min-height:58px;font-size:18px}#menu #news{min-height:44px;font-size:15px}#menu #play{grid-column:1/-1;min-height:74px;font-size:25px;font-weight:800}
+#menu small{display:block;font-size:13px;font-weight:600;color:var(--sun);line-height:1.2}
+#newver,#news{grid-column:1/-1;background:#fff!important;color:var(--ink)}
+#kept{grid-column:1/-1;text-align:center;font-size:14px;justify-self:center;background:var(--deep);padding:2px 12px;border-radius:9px;color:var(--soft)}
+@media (min-aspect-ratio:11/10){
+#home{grid-template:"top art" auto "menu art" 1fr/minmax(300px,42%) minmax(0,1fr);align-content:center;gap:22px 20px}#top{grid-area:top;align-self:end;padding-top:6vh}#menu{grid-area:menu;align-self:start}#art{grid-area:art;height:100%}#title{font-size:clamp(38px,6.1vw,84px)}
+}
+@media (min-aspect-ratio:11/10) and (max-height:460px){#home{gap:8px}#top{padding:0}#menu .btn{min-height:44px;font-size:16px}#menu #play{min-height:50px}#kept{display:none}}
+</style>
+<main id="home">
+<div id="top"><h1 id="title" aria-label="Tumbleloft"></h1><div class="purse"><span><i id="hcoins">0</i> coins</span><span><i id="hstars">0</i> stars</span><span>rank <i id="hrank">1</i></span></div></div>
+<div id="art"></div>
+<div id="menu"><button class="btn" id="newver" hidden>Update ready. Tap to get it</button><button class="btn" id="news" hidden></button><button class="btn go" id="play">Play</button><button class="btn" id="daily"></button><button class="btn" id="endless">Endless</button><button class="btn" id="map">Levels</button><button class="btn" id="shop">Shop</button><button class="btn" id="recs">Records</button><button class="btn" id="opts">Settings and help</button><p id="kept"></p></div>
+</main>
+
+<style>
+#hud{position:fixed;inset:0;display:grid;grid-template:"info" auto "stage" minmax(0,1fr) "hand" auto "tools" auto/minmax(0,1fr);gap:10px;padding:calc(12px + var(--t)) calc(12px + var(--r)) calc(12px + var(--b)) calc(12px + var(--l));pointer-events:none}
+#hud button{pointer-events:auto}
+#info{grid-area:info;display:flex;flex-wrap:wrap;gap:8px;align-items:stretch}
+.chip{background:var(--deep);border-radius:14px;padding:6px 14px;display:grid;align-content:center;font-size:14px;line-height:1.15;color:var(--soft)}.chip b{font-size:22px;font-weight:800;color:#fff}
+#left b{font-size:30px;color:var(--sun)}#left.low{animation:low .5s infinite alternate}@keyframes low{to{background:#b3283f}}
+#goals{display:flex;gap:8px;background:var(--deep);border-radius:14px;padding:6px 12px;flex:1 1 auto;justify-content:center;align-items:center}
+.goal{display:flex;align-items:center;font-weight:800;font-size:22px}.goal img{width:46px;height:46px}.goal.done{color:#9df2b4}.goal.hit{animation:hit .25s}@keyframes hit{50%{transform:scale(1.2)}}
+#stage{grid-area:stage;position:relative}
+#say{position:absolute;top:0;left:50%;transform:translateX(-50%);width:max-content;max-width:min(520px,100%);background:#fff;color:var(--ink);border-radius:14px;padding:9px 16px;font-weight:600;text-align:center;opacity:0;transition:opacity .2s}#say.on{opacity:1}
+.turn{position:absolute;bottom:4px;width:58px;padding:0;height:58px;display:grid;place-items:center}#tl{left:0}#tr{right:0}
+#hand{grid-area:hand;display:flex;justify-content:center;gap:12px}
+#hand button{width:min(30%,128px);aspect-ratio:1.06;border-radius:22px;border:0;background:var(--deep);box-shadow:inset 0 -5px 0 #0004;padding:0;display:grid;place-items:center;touch-action:none;transition:transform .14s}
+#hand button[aria-pressed=true]{background:#fff;transform:translateY(-6px)}#hand button{position:relative}#hand img{position:absolute;inset:4%;width:92%;height:92%;object-fit:contain;pointer-events:none}
+#tools{grid-area:tools;display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:8px;width:min(620px,100%);justify-self:center}
+#tools .btn{padding:4px 2px;font-size:15px;line-height:1.2;min-height:54px}#tools small{display:block;color:var(--sun);font-weight:700;font-size:13px}#tools [aria-pressed=true]{background:#fff;color:var(--ink)}#tools [aria-pressed=true] small{color:#7a5200}
+.pts{position:fixed;left:0;top:0;font-weight:900;font-size:32px;color:#fff;-webkit-text-stroke:7px var(--ink);paint-order:stroke fill;pointer-events:none;white-space:nowrap}
+@media (min-aspect-ratio:11/10){
+#hud{grid-template:"info stage hand" minmax(0,1fr) "info stage tools" auto/clamp(130px,17vw,210px) minmax(0,1fr) clamp(130px,17vw,210px);gap:12px 14px}
+#info{flex-direction:column;flex-wrap:nowrap;justify-content:flex-start}#goals{flex:0 0 auto;flex-direction:column;padding:12px}.goal{font-size:28px}.goal img{width:62px;height:62px}#left b{font-size:44px}
+#hand{flex-direction:column;align-items:center;justify-content:center;min-height:0}#hand button{width:auto;height:min(30%,150px);aspect-ratio:1.06}#hand button[aria-pressed=true]{transform:translateX(-8px)}#tools{grid-template-columns:1fr 1fr}
+}
+@media (min-aspect-ratio:11/10) and (max-height:460px){#left b{font-size:26px}.goal img{width:38px;height:38px}.goal{font-size:19px}#goals{padding:4px}.chip{padding:3px 10px}#tools .btn{min-height:44px;font-size:13px}#hand{gap:6px}#hud{gap:6px 10px}#tools{gap:5px}}
+</style>
+<section id="hud" hidden aria-label="Game">
+<div id="info"><button class="btn" id="back">Menu</button><button class="btn" id="again">Restart</button><div class="chip" id="left"><span id="leftt">blocks left</span><b id="leftn"></b></div><div id="goals"></div><div class="chip"><span id="lvt"></span><b id="score">0</b></div></div>
+<div id="stage"><div id="say" role="status"></div><button class="btn turn" id="tl" aria-label="Turn left"><svg width="30" height="30" viewBox="0 0 30 30" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><path d="M6 9v8h8M6.500 16.500A10 10 0 1 1 9 23"/></svg></button><button class="btn turn" id="tr" aria-label="Turn right"><svg width="30" height="30" viewBox="0 0 30 30" fill="none" stroke="currentColor" stroke-width="3.5" stroke-linecap="round" stroke-linejoin="round"><path d="M24 9v8h-8M23.500 16.500A10 10 0 1 0 21 23"/></svg></button></div>
+<div id="hand"></div>
+<div id="tools"><button class="btn" data-tool="hint">Hint<small>5 coins</small></button><button class="btn" data-tool="undo">Undo<small>10 coins</small></button><button class="btn" data-tool="hammer">Hammer<small>15 coins</small></button><button class="btn" data-tool="swap">New blocks<small>5 coins</small></button></div>
+</section>
+
+<style>
+dialog{border:0;border-radius:22px;background:var(--deep);color:#fff;padding:18px;width:min(720px,calc(100% - 24px));max-height:calc(100% - 24px - var(--t) - var(--b));overflow-y:auto;overscroll-behavior:contain}
+dialog::backdrop{background:#0b0820a0}
+dialog[open]{animation:rise .2s}@keyframes rise{from{transform:translateY(20px);opacity:0}}
+dialog h2{font-size:25px;line-height:1.15;font-weight:800;margin-bottom:12px;display:flex;justify-content:space-between;gap:12px}dialog h2 span{color:var(--sun);white-space:nowrap}
+dialog p{color:var(--soft);margin-bottom:10px}
+.row{display:flex;flex-wrap:wrap;gap:8px;margin-top:14px}.row .btn{flex:1 1 130px}dialog .btn:not(.go){background:var(--well)}
+#tabs{display:grid;grid-template-columns:repeat(6,minmax(0,1fr));gap:6px;margin-bottom:12px}#tabs .btn{font-size:14px;padding:0 2px}#tabs [aria-selected=true]{background:#fff!important;color:var(--ink)}
+#goods{display:grid;grid-template-columns:repeat(auto-fill,minmax(196px,1fr));gap:10px}
+.item{background:var(--well);border-radius:16px;padding:9px;display:flex;flex-direction:column;gap:7px}.item strong{font-size:17px;line-height:1.2}
+.item .pic{height:108px;border-radius:11px;display:flex;align-items:center;justify-content:center;gap:5px;overflow:hidden;background-color:var(--deep)}.item .pic img{height:100%;max-width:100%;object-fit:contain}
+.item p{font-size:14px;line-height:1.35;margin:0}.acts{display:flex;gap:6px;margin-top:auto}.acts .btn{flex:1 1 0;padding:0 4px;font-size:15px}.item .btn:not(.go){background:var(--deep)}
+#shopmsg:empty{display:none}#shopmsg{position:sticky;bottom:-18px;background:var(--deep);padding:10px 0;margin:10px 0 0;color:var(--sun);font-weight:600}
+#mock{position:relative;height:min(340px,46vh);border-radius:16px;overflow:hidden;background-size:190px}#mock canvas{position:absolute;inset:0;width:100%;height:100%}
+#mlist{list-style:none;padding:0;margin:12px 0 0;display:flex;flex-wrap:wrap;gap:6px}#mlist li{background:var(--well);border-radius:9px;padding:4px 11px;font-size:15px}#mlist .now{background:#fff;color:var(--ink)}
+#fx{position:fixed;inset:0;overflow:hidden;pointer-events:none;z-index:9}#mock #fx{position:absolute}#fx svg{position:absolute;left:0;top:0;overflow:visible}
+#grid{display:grid;grid-template-columns:repeat(5,minmax(0,1fr));gap:8px}#grid button{min-height:62px;border:0;border-radius:14px;background:var(--well);font-weight:800;font-size:20px;line-height:1.1;padding:4px}#grid button:disabled{opacity:.42}#grid .open{background:var(--sun);color:var(--ink)}#grid small{display:block;height:16px;font-size:13px}
+.st{color:var(--sun);letter-spacing:1px}.st u{text-decoration:none;opacity:.28}#grid .open .st{color:var(--ink)}
+#end{text-align:center;width:min(460px,calc(100% - 24px))}#end h2{justify-content:center;font-size:30px}#end .st{font-size:54px;line-height:1}#end p{font-size:18px}
+.opt{display:flex;align-items:center;justify-content:space-between;gap:12px;padding:8px 0}.opt .btn{min-width:110px}.opt span{flex:1}
+#setd h3{margin:18px 0 6px;font-size:19px}#setd ul{padding-left:20px;color:var(--soft)}#setd li{margin-bottom:6px}
+#link{width:100%;min-height:50px;border-radius:12px;border:2px solid var(--line);background:var(--well);padding:0 12px;user-select:text;-webkit-user-select:text}
+@media (max-width:560px){#tabs{grid-template-columns:repeat(3,minmax(0,1fr))}#goods{grid-template-columns:repeat(2,minmax(0,1fr))}.item .pic{height:88px}dialog{padding:14px}.acts .btn{font-size:14px}}
+@media (min-width:700px){#grid{grid-template-columns:repeat(8,minmax(0,1fr))}}
+</style>
+<dialog id="store" aria-labelledby="st"><h2 id="st">Shop<span id="bal"></span></h2>
+<div id="tabs" role="tablist"><button class="btn" role="tab" data-t="set">Sets</button><button class="btn" role="tab" data-t="bg">Backgrounds</button><button class="btn" role="tab" data-t="skin">Blocks</button><button class="btn" role="tab" data-t="snd">Sounds</button><button class="btn" role="tab" data-t="pal">Colors</button><button class="btn" role="tab" data-t="cel">Win effects</button></div>
+<div id="goods"></div><p id="shopmsg" role="status"></p><div class="row"><button class="btn go" data-close>Back to menu</button></div></dialog>
+<dialog id="look" aria-labelledby="lt"><h2 id="lt"></h2><div id="mock"><canvas id="gl2"></canvas></div><ul id="mlist"></ul><div class="row"><button class="btn" id="lagain">Play again</button><button class="btn go" id="lbuy"></button><button class="btn" data-close>Close</button></div></dialog>
+<dialog id="mapd" aria-labelledby="mt"><h2 id="mt"></h2><p id="mapp"></p><div id="grid"></div><div class="row"><button class="btn" id="prev">Earlier</button><button class="btn" id="later">Later</button><button class="btn go" data-close>Close</button></div></dialog>
+<dialog id="end" aria-labelledby="et"><h2 id="et"></h2><div class="st" id="est"></div><p id="ep"></p><div class="row" id="eb"></div></dialog>
+<style>
+#rt span{color:var(--sun)}#rbar{height:16px;border-radius:9px;background:var(--well);overflow:hidden;margin-bottom:8px}#rbar i{display:block;height:100%;background:var(--sun);border-radius:9px}
+#rlist{list-style:none;padding:0;display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:8px}#rlist li{background:var(--well);border-radius:14px;padding:10px 12px;font-size:14px;line-height:1.25;color:var(--soft)}#rlist b{display:block;font-size:26px;line-height:1.15;color:#fff}
+#mcode{width:100%;height:64px;border-radius:12px;border:2px solid var(--line);background:var(--well);color:#fff;padding:8px 12px;font:14px/1.3 monospace;resize:none;user-select:text;-webkit-user-select:text}
+</style>
+<dialog id="recd" aria-labelledby="rt"><h2 id="rt">Rank<span id="rpts"></span></h2><div id="rbar"><i></i></div><p id="rnext"></p><ul id="rlist"></ul><div class="row"><button class="btn go" data-close>Close</button></div></dialog>
+<dialog id="setd" aria-labelledby="sdt"><h2 id="sdt">Settings and help</h2>
+<div class="opt"><span>Play style</span><button class="btn" id="o-style"></button></div>
+<div class="opt"><span>Sound</span><button class="btn" id="o-sound"></button></div>
+<div class="opt"><span>Volume</span><button class="btn" id="o-vol"></button></div>
+<div class="opt"><span>Symbols on blocks, to tell colors apart by shape</span><button class="btn" id="o-signs"></button></div>
+<div class="opt"><span>Calmer movement, without win effects</span><button class="btn" id="o-calm"></button></div>
+<div id="upd" hidden><h3>Updates</h3><p id="updp">Paste the game's GitHub link here. The game checks it each time it opens and tells you when an update is ready.</p><input id="link" type="url" inputmode="url" autocomplete="off" autocapitalize="off" spellcheck="false" aria-label="GitHub link" placeholder="https://github.com/name/repository"><div class="row"><button class="btn go" id="lsave">Save and check</button><button class="btn" id="lclear">Remove link</button></div><p id="lmsg" role="status" style="margin-top:10px"></p></div>
+<h3>Move progress</h3><p>Copy a code here and load it on another device. Loading only adds, so nothing is lost.</p><textarea id="mcode" aria-label="Progress code" placeholder="Paste a code here" autocapitalize="off" autocomplete="off" spellcheck="false"></textarea><div class="row"><button class="btn" id="mcopy">Copy my code</button><button class="btn" id="mload">Load this code</button></div><p id="mmsg" role="status" style="margin-top:10px"></p>
+<h3>How to play</h3>
+<ul><li><b>Slide in:</b> pick one of your three blocks, then tap an arrow. The block runs along that row, rolls down onto lower stacks, and stops at anything taller, a gap or the far edge. You can also tap the spot you want, if a row leads there.</li><li><b>Drop in:</b> tap any column to drop the block on top. Choose the style above.</li><li>Three or more blocks of one color that touch pop. Up, down and sideways all count, and falling blocks can set off chains.</li><li>Drag the loft to turn it. Pinch to zoom.</li><li><b>Parcels</b> open when a block beside them pops. A dark ribbon means it takes two.</li><li><b>Bells</b> ring when they reach the floor, so clear what is under them.</li><li><b>Wrapped blocks</b> are freed by a pop beside them, then count as normal.</li><li>Pop 5 or more in one turn for a <b>popper</b>, which clears the color blocks around it. Pop 8 or more for a <b>rainbow</b>, which pops every color it touches.</li><li>Finish with blocks to spare for more stars. You can skip up to two unfinished levels.</li><li><b>Today's loft</b> is new every day and pays 60 coins the first time. Missing a day costs nothing.</li><li>Every point counts toward your rank, and each new rank pays coins. Lofts grow from 5 tiles across to 10 as you go.</li><li>Endless has no goals. New blocks keep arriving, faster and faster. Its coins come when the loft fills up.</li></ul>
+<div class="row"><button class="btn go" data-close>Close</button></div></dialog>
+<style id="paint"></style>
+<script type="module" src="./main.js"></script>
+</body>
+</html>

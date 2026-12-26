@@ -1,0 +1,41 @@
+/* sound kit from Tilework: every effect is built from short tones and noise when it plays */
+import { SOUNDS } from './goods.js';
+let ac, noise, vol0;
+export const set = { on: true, vol: 1, pack: 's-keys' };
+export function wake(force) {
+  if (!set.on && !force) return null;
+  try {
+    if (!ac) {
+      ac = new (window.AudioContext || window.webkitAudioContext)(); vol0 = ac.createGain();
+      const lim = ac.createDynamicsCompressor(); lim.threshold.value = -6; lim.ratio.value = 12; vol0.connect(lim).connect(ac.destination);
+      noise = ac.createBuffer(1, ac.sampleRate, ac.sampleRate); const d = noise.getChannelData(0); for (let i = 0; i < d.length; i++) d[i] = Math.random() * 2 - 1;
+    }
+    vol0.gain.value = set.vol; if (ac.state !== 'running') ac.resume()?.catch?.(() => { });
+  } catch { }
+  return ac;
+}
+export const hush = () => { try { ac?.suspend() } catch { } };
+function burst(t,freq,q,vol,len){const s=ac.createBufferSource(),f=ac.createBiquadFilter(),g=ac.createGain();s.buffer=noise;f.type='bandpass';f.frequency.value=freq;f.Q.value=q;
+  g.gain.setValueAtTime(vol,t);g.gain.exponentialRampToValueAtTime(.0001,t+len);s.connect(f).connect(g).connect(vol0);s.loop=true;s.start(t,Math.random()*.9);s.stop(t+len)}
+function tone(t,from,to,vol,len,type='sine'){const o=ac.createOscillator(),g=ac.createGain();o.type=type;o.frequency.setValueAtTime(from,t);o.frequency.exponentialRampToValueAtTime(to,t+len);
+  g.gain.setValueAtTime(.0001,t);g.gain.exponentialRampToValueAtTime(vol,t+.003);g.gain.exponentialRampToValueAtTime(.0001,t+len);o.connect(g).connect(vol0);o.start(t);o.stop(t+len)}
+function swell(t,freq,q,vol,len){const s=ac.createBufferSource(),f=ac.createBiquadFilter(),g=ac.createGain();s.buffer=noise;s.loop=true;f.type='bandpass';f.frequency.value=freq;f.Q.value=q;
+  g.gain.setValueAtTime(.0001,t);g.gain.linearRampToValueAtTime(vol,t+len*.3);g.gain.linearRampToValueAtTime(.0001,t+len);s.connect(f).connect(g).connect(vol0);s.start(t);s.stop(t+len)}
+function voice(t,pts,vol,len,type,fs){const o=ac.createOscillator(),f=ac.createBiquadFilter(),g=ac.createGain(),run=(p,a)=>{p.setValueAtTime(a[0],t);a.slice(1).forEach((v,i)=>p.linearRampToValueAtTime(v,t+len*(i+1)/(a.length-1)))};
+  o.type=type;run(o.frequency,pts);f.type='bandpass';f.Q.value=1.6;run(f.frequency,fs);g.gain.setValueAtTime(.0001,t);g.gain.linearRampToValueAtTime(vol,t+len*.18);g.gain.setValueAtTime(vol,t+len*.55);g.gain.linearRampToValueAtTime(.0001,t+len);
+  o.connect(f).connect(g).connect(vol0);o.start(t);o.stop(t+len)}
+const kit = { burst, tone, swell, voice }, packOf = id => SOUNDS.find(s => s.id === id) || SOUNDS[0];
+/* the chosen pack's own sound: up = pick a block, down = it lands, big = a pop */
+export function tap(kind = 'down', s = 1, id = set.pack, force) { if (!wake(force)) return; packOf(id)[kind]?.(kit, ac.currentTime + .004, .94 + Math.random() * .12, s); }
+/* sounds every pack shares */
+export function key(kind = 'down') {
+  if (!wake()) return; const t = ac.currentTime + .004;
+  if (kind === 'no') { tone(t, 130, 92, .28, .12); tone(t + .1, 110, 78, .24, .14); }
+  else if (kind === 'coin') [1319, 1760].forEach((f, i) => tone(t + i * .07, f, f, .07, .28, 'triangle'));
+  else if (kind === 'win') [392, 494, 587, 784].forEach((f, i) => tone(t + i * .1, f, f * .998, .12, .7, 'triangle'));
+  else if (kind === 'bell') [[1568, .13], [3951, .05], [2349, .05]].forEach(([f, v]) => tone(t, f, f * .999, v, 1.1));
+  else if (kind === 'crack') { burst(t, 900, .8, .5, .06); burst(t + .05, 2600, .7, .25, .09); }
+  else if (kind === 'lose') [392, 330, 262].forEach((f, i) => tone(t + i * .14, f, f * .99, .12, .4, 'triangle'));
+  else { burst(t, 1500, 1.1, .3, .022); tone(t, 210, 115, .22, .07); }
+}
+export async function demo(id) { if (!wake(true)) return; try { await ac.resume() } catch { } const p = packOf(id), t = ac.currentTime + .05; for (let i = 0; i < 5; i++) p.down(kit, t + i * .2, .94 + Math.random() * .12, i + 1); p.big(kit, t + 1.15, 1, 5); }
