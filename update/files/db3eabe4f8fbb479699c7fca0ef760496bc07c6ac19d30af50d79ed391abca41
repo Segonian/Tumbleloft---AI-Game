@@ -1,0 +1,240 @@
+/* Tumbleloft rules. No drawing here, so the same file runs the game and the level tester.
+   A loft is a square of columns. Each column is null (a gap) or {b: floor height, s: [blocks, bottom first]}.
+   A block is {id, k, c}: k is 'c' plain, 'w' wrapped, 'p' parcel (hp), 'b' bell, 'r' rainbow, 'x' popper,
+   's' spring, 'i' ink pot, 'm' comet, 'd' eclipse (two colors, c and c2, and it matches either). */
+
+export const TOP = 6; // blocks may not rise above this height, floor steps included
+
+export function rng(seed) { // small repeatable random numbers
+  let a = (seed * 2654435761) >>> 0;
+  return () => { a = (a + 0x6d2b79f5) | 0; let t = Math.imul(a ^ (a >>> 15), 1 | a); t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t; return ((t ^ (t >>> 14)) >>> 0) / 4294967296; };
+}
+
+const SHAPES = {
+  full: () => true,
+  corners: (x, z, w) => Math.min(x, w - 1 - x) + Math.min(z, w - 1 - z) >= Math.floor(w / 4),
+  ring: (x, z, w) => { const m = (w - 1) / 2; return Math.abs(x - m) > w * .15 || Math.abs(z - m) > w * .15; },
+  plus: (x, z, w) => { const m = (w - 1) / 2; return Math.abs(x - m) < w * .27 || Math.abs(z - m) < w * .27; },
+  stair: (x, z, w) => Math.abs(x - z) < w * .7,
+  ell: (x, z, w) => x < w * .6 || z < w * .6,
+  bite: (x, z, w) => !(x > w * .74 && Math.abs(z - (w - 1) / 2) < w * .2)
+};
+
+/* what each level is made of */
+export function plan(n) {
+  const r = rng(n * 31 + 7), pick = a => a[Math.floor(r() * a.length)];
+  const w = n < 3 ? 5 : n < 10 ? 6 : n < 25 ? 7 : n < 60 ? 8 : n < 120 ? pick([8, 9]) : pick([8, 9, 10]); // tiles along one side
+  const colors = n < 3 ? 3 : n < 16 ? 4 : n < 60 ? pick([4, 5, 5]) : pick([5, 5, 6]);
+  const shape = n < 4 ? 'full' : pick(Object.keys(SHAPES));
+  const steps = n >= 8 && r() < .5 ? pick(['ramp', 'tower', 'mix']) : 'flat';
+  // a new idea arrives every few levels, then they mix
+  const kinds = n === 5 || n === 6 ? ['parcel'] : n === 9 || n === 10 ? ['bell'] : n === 13 || n === 14 ? ['wrap', 'color']
+    : n < 5 ? ['color'] : n < 9 ? pick([['color'], ['parcel']]) : n < 13 ? pick([['bell'], ['parcel'], ['color'], ['bell', 'parcel']])
+      : pick([['color', 'wrap'], ['bell', 'parcel'], ['parcel', 'color'], ['bell', 'color'], ['bell', 'wrap'], ['parcel', 'wrap', 'color'], ['bell', 'parcel', 'wrap']]);
+  return { n, w, colors, shape, steps, kinds, hard: Math.min(1, n / 120), fill: n < 3 ? .8 : 1 + Math.min(1, n / 80) * .55 };
+}
+
+const hues = b => !b ? [] : b.k === 'c' ? [b.c] : b.k === 'd' ? [b.c, b.c2] : []; // the colors a block can match
+const hued = b => 'cwdsi'.includes(b.k);
+
+export class Loft {
+  constructor(seed) { this.r = rng(seed); this.uid = 1; this.score = 0; this.hand = []; this.goals = []; this.left = null; this.drops = 0; this.gift = null; this.next = null; }
+
+  static level(num, drops, alt = 0) { // alt: another arrangement of the same level, chosen by the tester when the first runs long
+    const n = num > 300 ? 201 + (num - 301) % 100 : num, p = plan(n), L = new Loft(n * 977 + 5 + alt * 100003), r = L.r, w = p.w;
+    L.n = n; L.w = w; L.colors = p.colors; L.cols = [];
+    for (let z = 0; z < w; z++) for (let x = 0; x < w; x++) {
+      const m = (w - 1) / 2, b = p.steps === 'ramp' ? Math.floor(x * 3 / w) : p.steps === 'tower' ? +(Math.abs(x - m) < w * .2 && Math.abs(z - m) < w * .2) : p.steps === 'mix' ? +(r() < .2) : 0;
+      L.cols.push(SHAPES[p.shape](x, z, w) ? { b: Math.min(b, 2), s: [] } : null);
+    }
+    const open = L.cols.map((c, i) => c ? i : -1).filter(i => i >= 0);
+    for (const i of open) { const h = Math.max(0, Math.round(p.fill + (r() - .5) * 2.4)); for (let k = 0; k < h; k++) L.seat(i); }
+    const mix = L.shuffle(open.slice());
+    if (p.kinds.includes('parcel')) { const q = 6 + Math.floor(p.hard * 6 + r() * 3); for (const i of mix.slice(0, q)) { const s = L.cols[i].s; s.splice(Math.floor(r() * (s.length + 1)), 0, L.make('p', 0, { hp: n > 20 && r() < .4 ? 2 : 1 })); } }
+    if (p.kinds.includes('bell')) { const q = 3 + Math.floor(p.hard * 3 + r() * 2); for (const i of L.shuffle(mix.slice()).slice(0, q)) { const s = L.cols[i].s; while (s.length < 2) L.seat(i); s.splice(s.length - (r() < .5 ? 0 : 1), 0, L.make('b')); } }
+    if (p.kinds.includes('wrap')) { const q = 6 + Math.floor(p.hard * 8); let k = 0; for (const i of L.shuffle(mix.slice())) for (const b of L.cols[i].s) if (b.k === 'c' && k < q && r() < .5) { b.k = 'w'; k++; } }
+    L.calm();
+    for (const c of L.cols) if (c) c.s.length = Math.min(c.s.length, TOP - 1 - c.b);
+    const count = k => L.cols.reduce((a, c) => a + (c ? c.s.filter(b => b.k === k).length : 0), 0);
+    if (count('p')) L.goals.push({ k: 'p', n: count('p') });
+    if (count('b')) L.goals.push({ k: 'b', n: count('b') });
+    if (p.kinds.includes('color') || !L.goals.length) {
+      const many = p.kinds.length > 1 || n < 8 ? 1 : 2, cs = L.shuffle([...Array(p.colors).keys()]).slice(0, many);
+      for (const c of cs) L.goals.push({ k: 'c', c, n: (n < 3 ? 10 : n < 13 ? 13 : 15) + Math.floor(p.hard * 7 + r() * 4) });
+    }
+    L.sp = [n >= 4 && 's', n >= 7 && 'i', n >= 11 && 'm'].filter(Boolean); // special blocks this level may deal
+    const e = rng(n * 41 + 3); if (n === 15 || n === 16 || n > 16 && e() < .4) { const plain = L.cols.flatMap(c => c ? c.s.filter(b => b.k === 'c') : []); for (let k = 4 + Math.floor(p.hard * 5); k > 0 && plain.length; k--) { const b = plain.splice(Math.floor(e() * plain.length), 1)[0]; b.k = 'd'; b.c2 = (b.c + 1 + Math.floor(e() * (p.colors - 1))) % p.colors; } L.calm(); }
+    L.left = drops ?? 999; L.start = L.left;
+    for (let i = 0; i < 3; i++) L.hand[i] = L.deal();
+    L.next = L.deal();
+    const first = { 4: 's', 7: 'i', 11: 'm' }[num]; if (first) L.next.k = 'c'; if (first) L.hand = [L.make(first, L.hand[0].c), ...L.hand.slice(1).map(b => L.make('c', b.c))]; // a new block is in hand on the level that introduces it
+    return L;
+  }
+
+  mirror(turn) { // the same loft seen in a mirror with its colors moved round: how today's loft differs from the level it comes from
+    const w = this.w, f = b => { if (b && hued(b)) { b.c = (b.c + turn) % this.colors; if (b.k === 'd') b.c2 = (b.c2 + turn) % this.colors; } }; this.cols = this.cols.map((_, i) => this.cols[(i % w) * w + Math.floor(i / w)]);
+    for (const c of this.cols) if (c) c.s.forEach(f); this.hand.forEach(f); f(this.next); for (const g of this.goals) if (g.k === 'c') g.c = (g.c + turn) % this.colors;
+  }
+  static endless(seed) {
+    const L = new Loft(seed); L.w = 8; L.colors = 4; L.endless = true; L.sp = ['s', 'i', 'm']; L.cols = Array.from({ length: 64 }, () => ({ b: 0, s: [] }));
+    L.cols.forEach((c, i) => { if (L.r() < .7) L.seat(i); }); L.calm();
+    for (let i = 0; i < 3; i++) L.hand[i] = L.deal();
+    L.next = L.deal();
+    return L;
+  }
+
+  make(k, c = 0, more) { return { id: this.uid++, k, c, ...more }; }
+  seat(i) { this.cols[i].s.push(this.make('c', Math.floor(this.r() * this.colors))); }
+  shuffle(a) { for (let i = a.length - 1; i > 0; i--) { const j = Math.floor(this.r() * (i + 1)); [a[i], a[j]] = [a[j], a[i]]; } return a; }
+  calm() { // recolors until nothing would pop by itself
+    for (let t = 0; t < 60; t++) { const g = this.groups(); if (!g.length) return; for (const s of g) { const some = s.filter(q => q[2].k === 'c'), b = (some.length ? some : s)[Math.floor(this.r() * (some.length || s.length))][2]; if (b.k === 'd') { b.k = 'c'; delete b.c2; } b.c = (b.c + 1 + Math.floor(this.r() * (this.colors - 1))) % this.colors; } }
+  }
+  at(i, y) { const c = this.cols[i]; return c && y >= c.b ? c.s[y - c.b] : undefined; }
+  near(i, y) { // the six places that touch a place
+    const w = this.w, x = i % w, z = (i - x) / w, o = [[i, y + 1], [i, y - 1]];
+    if (x) o.push([i - 1, y]); if (x < w - 1) o.push([i + 1, y]); if (z) o.push([i - w, y]); if (z < w - 1) o.push([i + w, y]);
+    return o;
+  }
+  blob(i, y, c = hues(this.at(i, y))[0], seen = new Set()) { // everything of one color joined to this block
+    const id = b => b.id + ':' + c, b = this.at(i, y); if (!hues(b).includes(c) || seen.has(id(b))) return [];
+    const out = [], todo = [[i, y, b]]; seen.add(id(b));
+    while (todo.length) { const q = todo.pop(); out.push(q); for (const [j, v] of this.near(q[0], q[1])) { const n = this.at(j, v); if (n && hues(n).includes(c) && !seen.has(id(n))) { seen.add(id(n)); todo.push([j, v, n]); } } }
+    return out;
+  }
+  groups() { const seen = new Set(), out = []; this.cols.forEach((c, i) => c && c.s.forEach((b, k) => { for (const u of hues(b)) { const g = this.blob(i, c.b + k, u, seen); if (g.length > 2) out.push(g); } })); return out; }
+
+  can(i) { const c = this.cols[i]; return !!c && c.b + c.s.length < TOP; }
+  /* slide style: a lane is one row seen from one edge. Lanes 0 to w-1 enter from the left, then right, back and front.
+     A block comes in at floor level. If the edge tile is free it runs on, down steps too, until it meets a stack, a higher step, a gap or the far edge.
+     If the edge tile is taken it pushes: that stack and those right behind it move back one tile, as long as a free tile follows, level or lower.
+     With no room to push, it squeezes in underneath the edge stack and lifts it.
+     A spring block instead shoves in under the first cube it runs into, at the edge too, and lifts everything above.
+     A comet flies level with the top of the edge stack and smashes the first three blocks it meets, bells excepted.
+     A way is one possible move: {lane, p: places passed, i: column, y: height it ends at, push: goes underneath, move: columns pushed back, to: free tile they move into, hit: blocks a comet smashes} */
+  way(lane, b) {
+    const w = this.w, side = Math.floor(lane / w), k = lane % w, cell = n => side === 0 ? k * w + n : side === 1 ? k * w + w - 1 - n : side === 2 ? n * w + k : (w - 1 - n) * w + k, top = i => this.cols[i].b + this.cols[i].s.length;
+    const under = (i, y) => !!b && b.k === 's' && !!this.at(i, y) && this.can(i);
+    let n = 0; while (n < w && !this.cols[cell(n)]) n++;
+    if (n < w && b && b.k === 'm') { const y = Math.max(this.cols[cell(n)].b, top(cell(n)) - 1), hit = []; for (; n < w && hit.length < 3; n++) { const q = this.at2(cell(n), y); if (q && q.k !== 'b') hit.push([cell(n), y]); } return hit.length ? { lane, i: hit[hit.length - 1][0], y, push: false, hit } : null; }
+    if (n === w) return null;
+    const e = cell(n), p = [[e, this.cols[e].b]]; let push = false;
+    if (this.cols[e].s.length) {
+      if (b?.k !== 's') { const move = [e]; for (let q = n + 1; q < w; q++) { const i = cell(q), c = this.cols[i]; if (!c || c.b > this.cols[move[move.length - 1]].b) break; if (!c.s.length) return { lane, p, i: e, y: p[0][1], push: false, move, to: i }; move.push(i); } }
+      return this.can(e) ? { lane, p, i: e, y: p[0][1], push: true } : null;
+    }
+    for (n++; n < w && !push; n++) { const i = cell(n), y = p[p.length - 1][1]; if (!this.cols[i]) break; if (top(i) > y) { if (under(i, y)) { push = true; p.push([i, y]); } break; } p.push([i, top(i)]); }
+    const [i, y] = p[p.length - 1]; return { lane, p, i, y, push };
+  }
+  at2(i, y) { return this.cols[i] ? this.at(i, y) : undefined; }
+  ways(b) { // every move open to a block, in either style. Dropped from above, a spring goes under the top cube and a comet drills down
+    if (!this.slide && b?.k === 'm') return this.cols.map((c, i) => { if (!c) return null; const hit = []; for (let k = c.s.length - 1; k >= 0 && hit.length < 3; k--) if (c.s[k].k !== 'b') hit.push([i, c.b + k]); return hit.length ? { lane: -1, i, y: hit[hit.length - 1][1], push: false, hit } : null; }).filter(Boolean);
+    if (!this.slide && b?.k === 's') return this.cols.map((c, i) => this.can(i) ? { lane: -1, i, y: c.b + Math.max(0, c.s.length - 1), push: c.s.length > 0 } : null).filter(Boolean);
+    if (!this.slide) return this.cols.map((c, i) => this.can(i) ? { lane: -1, i, y: c.b + c.s.length, push: false } : null).filter(Boolean);
+    const o = []; for (let n = 0; n < this.w * 4; n++) { const v = this.way(n, b); if (v) o.push(v); } return o;
+  }
+  wayTo(i, y, b) { const o = this.ways(b).filter(v => v.i === i || v.hit?.some(q => q[0] === i)); return o.find(v => v.y === y) || o.find(v => !v.push) || o[0] || null; } // the move that ends at a column, at the touched height if there is one
+  stuck() { return !this.hand.some(b => b && this.ways(b).length); }
+  won() { return !this.endless && this.goals.every(g => g.n <= 0); }
+  over() { return !this.won() && (this.stuck() || this.left === 0); }
+
+  deal() { // now and then a special block, but never two in hand at once
+    const b = this.plainDeal(); if (b.k === 'c' && this.sp?.length && ![...this.hand, this.next].some(q => q && 'sim'.includes(q.k)) && this.r() < .13) b.k = this.sp[Math.floor(this.r() * this.sp.length)]; return b;
+  }
+  plainDeal() {
+    if (this.gift) { const k = this.gift; this.gift = null; return this.make(k); }
+    // about a third of new blocks match something already on top, so luck is rarely the whole story
+    const tops = this.cols.filter(c => c && c.s.length && c.s[c.s.length - 1].k === 'c').map(c => c.s[c.s.length - 1].c), wants = this.goals.filter(g => g.k === 'c' && g.n > 0).map(g => g.c), r = this.r();
+    if (r < .22 && wants.length) return this.make('c', wants[Math.floor(this.r() * wants.length)]);
+    if (r < .55 && tops.length) return this.make('c', tops[Math.floor(this.r() * tops.length)]);
+    return this.make('c', Math.floor(this.r() * this.colors));
+  }
+
+  /* plays one block. Returns the steps in order, so the screen can act them out */
+  drop(h, i, lane = -1) {
+    const b = this.hand[h]; if (!b) return null; const v = this.ways(b).find(v => v.lane === lane && v.i === i) || this.wayTo(i, undefined, b); if (!v) return null;
+    if (b.k === 'm') return this.comet(h, b, v);
+    const c = this.cols[v.i], y = v.y, steps = [];
+    if (v.move) { let t = v.to; for (const m of v.move.slice().reverse()) { this.cols[t].s = this.cols[m].s; t = m; } c.s = []; }
+    c.s.splice(y - c.b, 0, b); this.hand[h] = null; this.drops++; if (this.left !== null && !this.endless) this.left--;
+    steps.push({ t: 'land', id: b.id, snap: this.snap(), path: v.p, lane: v.lane, push: v.push, kind: b.k });
+    if (b.k === 's') b.k = 'c'; // its work is done: from here on it is an ordinary block
+    if (b.k === 'i') { b.k = 'c'; const ids = []; for (const [j, u] of this.near(i, y)) { const q = this.at(j, u); if (q && (q.k === 'd' || q.k === 'c' && q.c !== b.c)) { q.k = 'c'; q.c = b.c; delete q.c2; ids.push(q.id); } } steps.push({ t: 'ink', id: b.id, ids, snap: this.snap() }); }
+    this.after(h, steps, this.settle(steps, b, i, y)); return steps;
+  }
+  after(h, steps, total) {
+    if (total >= 8) this.gift = 'r'; else if (total >= 5) this.gift = 'x';
+    // pushing makes matches easier, so endless speeds up sooner in the slide style
+    if (this.endless) { this.colors = this.drops > 70 ? 6 : this.drops > 25 ? 5 : 4; const d = this.drops, every = this.slide ? (d < 30 ? 4 : d < 80 ? 3 : d < 190 ? 2 : 1) : d < 60 ? 4 : d < 140 ? 3 : 2; if (d % every === 0) this.rain(steps); }
+    // an earned popper or rainbow comes straight to hand. Otherwise the block shown as next does
+    if (this.gift || !this.next) this.hand[h] = this.deal(); else { this.hand[h] = this.next; this.next = null; }
+    if (!this.next) this.next = this.deal();
+  }
+  comet(h, b, v) {
+    this.hand[h] = null; this.drops++; if (this.left !== null && !this.endless) this.left--; const steps = [{ t: 'comet', b: { ...b }, lane: v.lane, y: v.y, i: v.i, hit: v.hit }], gone = [], hits = []; let n = 0;
+    for (const [j, y] of v.hit) { const q = this.at(j, y); if (q.k === 'p') { q.hp--; hits.push(q.id); if (q.hp <= 0) { gone.push(q.id); this.credit('p'); } } else if (q.k === 'w') { q.k = 'c'; hits.push(q.id); } else { gone.push(q.id); n++; for (const u of hues(q)) this.credit('c', u); } }
+    const pts = n * 10 + hits.length * 15; this.score += pts; steps.push({ t: 'pop', gone, hits, pts, chain: 1, at: v.hit[0] }); for (const c of this.cols) if (c) c.s = c.s.filter(q => !gone.includes(q.id)); this.ring(steps); this.settle(steps); this.after(h, steps, 0); return steps;
+  }
+  rain(steps) { // endless play: a delivery from above
+    const open = this.shuffle(this.cols.map((c, i) => this.can(i) ? i : -1).filter(i => i >= 0)).slice(0, Math.round((2 + Math.min(12, this.drops / 16)) * this.w * this.w / 25));
+    const crate = Math.min(this.slide ? .65 : .5, Math.max(0, this.drops - 20) / (this.slide ? 170 : 200)); // parcels build up, so every game ends
+    for (const i of open) { const c = this.cols[i]; if (this.r() < crate) { c.s.push(this.make('p', 0, { hp: 1 })); continue; } this.seat(i); if (this.drops > 25 && this.r() < .12) { const b = c.s[c.s.length - 1], two = (b.c + 1 + Math.floor(this.r() * (this.colors - 1))) % this.colors; b.k = 'd'; b.c2 = two; if (hues(b).some(u => this.blob(i, c.b + c.s.length - 1, u).length > 2)) { b.k = 'c'; delete b.c2; } } for (let k = 0, y = c.b + c.s.length - 1; k < this.colors && this.blob(i, y).length > 2; k++) { const b = this.at(i, y); b.c = (b.c + 1) % this.colors; } } // arrivals do not pop by themselves
+    steps.push({ t: 'rain', snap: this.snap() }); this.settle(steps);
+  }
+  settle(steps, b, i, y) {
+    let chain = 0, total = 0;
+    for (; ;) {
+      const pop = new Map(), hitBy = new Set(); let special = null;
+      if (b && (b.k === 'r' || b.k === 'x')) {
+        special = b.k; pop.set(b.id, [i, y, b]);
+        if (b.k === 'r') { for (const [j, v] of this.near(i, y)) for (const u of hues(this.at(j, v))) for (const q of this.blob(j, v, u)) pop.set(q[2].id, q); }
+        else { const w = this.w, x = i % w, z = (i - x) / w; for (let dx = -1; dx < 2; dx++) for (let dz = -1; dz < 2; dz++) for (let dy = -1; dy < 2; dy++) { const X = x + dx, Z = z + dz; if (X < 0 || Z < 0 || X >= w || Z >= w) continue; const j = Z * w + X, n = this.at(j, y + dy); if (!n || n === b) continue; if (hues(n).length) pop.set(n.id, [j, y + dy, n]); else hitBy.add(n); } }
+        b = null;
+      } else for (const g of this.groups()) for (const q of g) pop.set(q[2].id, q);
+      if (!pop.size) break;
+      chain++; total += pop.size;
+      for (const [j, v] of pop.values()) for (const [m, u] of this.near(j, v)) { const n = this.at(m, u); if (n && (n.k === 'p' || n.k === 'w')) hitBy.add(n); }
+      const hits = [], gone = new Set(pop.keys());
+      for (const n of hitBy) { if (n.k === 'p') { n.hp--; hits.push(n.id); if (n.hp <= 0) { gone.add(n.id); this.credit('p'); } } else if (n.k === 'w') { n.k = 'c'; hits.push(n.id); } }
+      let n = 0; for (const [, , q] of pop.values()) { if (hues(q).length) { for (const u of hues(q)) this.credit('c', u); n++; } }
+      const pts = (n * 10 + Math.max(0, n - 3) * 10) * chain + hits.length * 15; this.score += pts;
+      steps.push({ t: 'pop', gone: [...gone], hits, pts, chain, special, at: [...pop.values()][0].slice(0, 2) });
+      for (const c of this.cols) if (c) c.s = c.s.filter(q => !gone.has(q.id));
+      this.ring(steps);
+    }
+    if (!chain) this.ring(steps);
+    return total;
+  }
+  ring(steps) { // bells that have come down to the floor ring and leave
+    const ids = []; for (const c of this.cols) while (c && c.s[0]?.k === 'b') { ids.push(c.s.shift().id); this.credit('b'); this.score += 100; }
+    steps.push({ t: 'fall', bells: ids, snap: this.snap() });
+  }
+  snap() { return this.film ? this.cols.map(c => c && c.s.map(b => ({ ...b }))) : null; } // positions for the screen to act out
+  credit(k, c) { const g = this.goals.find(g => g.k === k && (k !== 'c' || g.c === c)); if (g && g.n > 0) g.n--; }
+
+  hammer(i, y) { const c = this.cols[i], b = this.at(i, y); if (!b || b.k === 'b') return null; const steps = []; c.s.splice(y - c.b, 1); if (b.k === 'p') this.credit('p'); for (const u of hues(b)) this.credit('c', u); steps.push({ t: 'pop', gone: [b.id], hits: [], pts: 0, chain: 0, at: [i, y] }); this.ring(steps); this.settle(steps); return steps; }
+  redeal() { this.gift = null; const keep = this.hand; this.hand = keep.map(b => b.k === 'c' ? this.deal() : b); }
+
+  /* what a move would do, without doing it: blocks popped, the longest chain, which blocks go, and whether it wins */
+  outcome(h, v) {
+    const q = this.copy(), steps = q.drop(h, v.i, v.lane), end = steps ? steps.findIndex(s => s.t === 'rain') : 0, pops = (steps || []).slice(0, end < 0 ? undefined : end).filter(s => s.t === 'pop');
+    return { n: pops.reduce((a, s) => a + s.gone.length, 0), chain: pops.length ? Math.max(...pops.map(s => s.chain)) : 0, ids: pops.flatMap(s => s.gone), win: q.won() };
+  }
+  save() { const { r, ...o } = this; return JSON.parse(JSON.stringify({ ...o, seed: Math.floor(r() * 1e9) })); }
+  static load(o) { const { seed, ...d } = JSON.parse(JSON.stringify(o)); return Object.assign(new Loft(seed), d); }
+  copy() { const { r, cols, hand, goals, ...o } = this, L = Object.assign(new Loft(1 + this.uid * 7919 + this.drops), o); L.film = false; L.cols = cols.map(c => c && { b: c.b, s: c.s.map(b => ({ ...b })) }); L.hand = hand.map(b => b && { ...b }); L.next = this.next && { ...this.next }; L.goals = goals.map(g => ({ ...g })); return L; }
+
+  /* a careful but short-sighted player: tries every drop and keeps the best one */
+  best() {
+    let top = -1e9, out = null; const need = q => q.goals.reduce((a, g) => a + g.n * (g.k === 'b' ? 5 : g.k === 'p' ? 3 : 1), 0), n0 = need(this);
+    for (let h = 0; h < 3; h++) { const seen = new Set(); for (const { i, y, lane, push, move, to } of this.ways(this.hand[h])) {
+      const id = i + ',' + y + (move ? ',' + lane : ''); if (seen.has(id)) continue; seen.add(id);
+      const q = this.copy(), b = q.hand[h]; q.gift = null; const s0 = q.score; q.endless = false; q.drop(h, i, lane);
+      let v = (n0 - need(q)) * 12 + (q.score - s0) * .1;
+      if (q.score === s0) { if (b.k !== 'c') v -= 30; else { const g = this.goals.find(g => g.k === 'c' && g.c === b.c && g.n > 0) ? 1.5 : 1; v += q.blob(i, y).length * 3 * g - y * 1.2; for (const [j, u] of q.near(i, y)) { const m = q.at(j, u); if (m && (m.k === 'p' || m.k === 'w')) v += 1; } if (!move && this.cols[i].s.some(m => m.k === 'b')) v -= 5; } }
+      if (v > top) { top = v; out = { h, i, y, lane, push, move, to, v }; }
+    } }
+    return out;
+  }
+}
+
+export const stars = L => L.left >= Math.ceil(L.start * .3) ? 3 : L.left >= Math.ceil(L.start * .12) ? 2 : 1;

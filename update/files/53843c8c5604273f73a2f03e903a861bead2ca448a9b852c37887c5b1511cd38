@@ -2,19 +2,20 @@
 import { Loft, stars, rng } from './logic.js';
 import { DROPS, ALT, SLIDE_DROPS, SLIDE_ALT } from './levels.js';
 import { View, Board, lookOf, picture } from './blocks.js';
-import { THEMES, art, SOUNDS, CELS, SKINS, PALS, SETS, icon } from './goods.js';
+import { THEMES, art, SOUNDS, CELS, SKINS, PALS, SETS, icon } from './shelf.js';
+import * as cheer from './cheer.js';
 import { Backdrop } from './backdrop.js';
 import * as snd from './sound.js';
 
-export const VERSION = '1.8.0'; // release.py checks that this matches the release
-const NEWS = 'Hints now explain the special blocks, and Undo goes back several moves.'; // one short line, shown once on the menu after an update
+export const VERSION = '2.0.0'; // release.py checks that this matches the release
+const NEWS = 'See what will pop before you play, see your next block, and more.'; // one short line, shown once on the menu after an update
 const $ = i => document.getElementById(i), KEY = 'tumbleloft', app = window.TL; // TL is there only in the Android app
 const CATS = { bg: THEMES, skin: SKINS, snd: SOUNDS, pal: PALS, cel: CELS }, PRICE = { hint: 5, undo: 10, hammer: 15, swap: 5 };
 
 /* ---- saved progress ---- */
-const blank = () => ({ v: 1, best: {}, runs: {}, coins: 20, own: [], bg: 'void', dark: 1, skin: 'glaze', snd: 's-keys', pal: 'p-rainbow', cel: 'w-confetti', high: 0, told: {}, sound: true, vol: 1, signs: true, calm: false, slide: true, hints: 'auto', skill: {}, lost: 0, pts: 0, rank: 1, day: '', rec: { pop: 0, bell: 0, parcel: 0, chain: 0, days: 0 } });
-let G = blank(); try { const d = JSON.parse(localStorage.getItem(KEY)); if (d && d.v === 1) { if (!d.dark) { d.dark = 1; if (d.bg === 'sky') d.bg = 'void'; } G = { ...G, ...d, rec: { ...G.rec, ...d.rec } }; if (!('pts' in d)) { G.pts = Object.keys(G.best).length * 400; for (let k = 2; G.pts >= 1000 * (k - 1) + 250 * (k - 1) * (k - 2); k++) G.rank = k; } } } catch { }
-if (!G.skill || typeof G.skill !== 'object') G.skill = {};
+const blank = () => ({ v: 1, best: {}, runs: {}, coins: 20, own: [], bg: 'void', dark: 1, skin: 'glaze', snd: 's-keys', pal: 'p-rainbow', cel: 'v-comets', look: 2, high: 0, told: {}, sound: true, vol: 1, signs: true, calm: false, slide: true, hints: 'auto', skill: {}, lost: 0, preview: true, careful: false, speed: 1, lefty: false, fails: {}, top: {}, pts: 0, rank: 1, day: '', rec: { pop: 0, bell: 0, parcel: 0, chain: 0, days: 0 } });
+let G = blank(); try { const d = JSON.parse(localStorage.getItem(KEY)); if (d && d.v === 1) { if (!d.dark) { d.dark = 1; if (d.bg === 'sky') d.bg = 'void'; } if (!d.look) { d.look = 2; if (d.cel === 'w-confetti') d.cel = 'v-comets'; } G = { ...G, ...d, rec: { ...G.rec, ...d.rec } }; if (!('pts' in d)) { G.pts = Object.keys(G.best).length * 400; for (let k = 2; G.pts >= 1000 * (k - 1) + 250 * (k - 1) * (k - 2); k++) G.rank = k; } } } catch { }
+for (const k of ['skill', 'fails', 'top']) if (!G[k] || typeof G[k] !== 'object') G[k] = {};
 for (const k of ['coins', 'pts', 'high']) if (!Number.isFinite(G[k])) G[k] = 0;
 const item = (c, id) => CATS[c].find(x => x.id === id); for (const c in CATS) if (!item(c, G[c])) G[c] = CATS[c][0].id;
 let kept = true; const save = () => { try { localStorage.setItem(KEY, JSON.stringify(G)); kept = true; } catch { kept = false; } };
@@ -27,6 +28,7 @@ function earnPoints(n) { G.pts += n; let pay = 0; while (rankOf(G.pts) > G.rank)
 const today = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`, DAYPAY = 60;
 const next = () => { let n = 1; while (G.best[n]) n++; return n; };
 const pip = n => `<span class="st" aria-label="${n} of 3 stars">${[1, 2, 3].map(i => i <= n ? '★' : '<u>★</u>').join('')}</span>`;
+const medals = n => `<span class="st" role="img" aria-label="${n} of 3 stars">${[1, 2, 3].map(i => i <= n ? `<b style="--k:${i}">★</b>` : `<u style="--k:${i}">★</u>`).join('')}</span>`;
 
 /* ---- the 3D view ---- */
 let main, side, board, demo;
@@ -36,12 +38,12 @@ const lookNow = (o = G) => lookOf(o.skin, o.pal, G.signs);
 const face = (list, look = lookNow(), w = 110, h = 104) => picture(small(), list, look, w, h);
 const VARS = ['--bg', '--deep', '--well', '--line', '--soft'];
 const space = new Backdrop($('void'));
-const wallpaper = (el, t, fade, size) => { const dark = t.id === 'void'; el.style.backgroundColor = t.c[0]; el.style.backgroundImage = dark ? space.still() : art(t, fade); el.style.backgroundSize = dark ? 'cover' : size; };
+const wallpaper = (el, t, fade, size) => { const dark = !!t.ink; el.style.backgroundColor = t.c[0]; el.style.backgroundImage = dark ? space.still(t) : art(t, fade); el.style.backgroundSize = dark ? 'cover' : size; };
 
-let L = null, sel = 0, busy = false, past = [], tool = null, playing = false, queued = null, hinted = false;
+let L = null, sel = 0, busy = false, past = [], tool = null, playing = false, queued = null, hinted = false, hurry = null, armed = null;
 function dress() {
-  const t = item('bg', G.bg); VARS.forEach((v, i) => document.documentElement.style.setProperty(v, t.c[i])); wallpaper(document.body, t, .55, '260px'); $('void').hidden = G.bg !== 'void';
-  Object.assign(snd.set, { on: G.sound, vol: G.vol, pack: G.snd }); board.calm = still(); document.documentElement.classList.toggle('calm', G.calm); board.dress(lookNow(), t);
+  const t = item('bg', G.bg); VARS.forEach((v, i) => document.documentElement.style.setProperty(v, t.c[i])); wallpaper(document.body, t, .55, '260px'); $('void').hidden = !t.ink; if (t.ink) space.wear(t);
+  Object.assign(snd.set, { on: G.sound, vol: G.vol, pack: G.snd }); board.calm = still(); board.rate = G.speed; document.documentElement.classList.toggle('lefty', G.lefty); document.documentElement.classList.toggle('calm', G.calm); board.dress(lookNow(), t);
 }
 function measure() { const r = $(playing ? 'stage' : 'art').getBoundingClientRect(), p = playing ? 46 : 0; board.frame(innerWidth, innerHeight, { x: r.x, y: r.y + p, w: Math.max(60, r.width), h: Math.max(60, r.height - p) }); }
 
@@ -50,7 +52,7 @@ function loop(t) {
   requestAnimationFrame(loop); const dt = Math.min(50, t - last || 16), gap = t - last; last = t; if (document.hidden) return; if (!$('void').hidden) space.tick(t, still());
   const cover = document.querySelector('dialog[open]');
   if (!playing && !cover && !still()) { board.yaw += dt * .00022; board.dirty = true; }
-  const drew = board.tick(dt); if (demo && $('look').open) demo.tick(dt);
+  const drew = board.tick(dt); if (demo && $('store').open) { if (!still()) { demo.yaw += dt * .00025; demo.dirty = true; } demo.tick(dt); }
   // slower tablets: fewer pixels first, then no shadows. Never rebuild the board here: a move may be playing
   if (drew && gap < 200) { slow += gap; if (++seen === 70) { const ms = slow / seen; if (ms > 30 && main.max > 1) { main.max = main.max > 1.3 ? 1.25 : 1; measure(); } else if (ms > 36 && main.r.shadowMap.enabled) { main.r.shadowMap.enabled = false; main.scene.traverse(o => { if (o.material) o.material.needsUpdate = true; }); board.dirty = true; } slow = seen = 0; } }
 }
@@ -59,7 +61,7 @@ function loop(t) {
 const word = 'Tumbleloft'; $('title').innerHTML = [...word].map((c, i) => `<span aria-hidden="true" style="--i:${i}">${c}</span>`).join('');
 let pile; function scenery() { if (!pile) { pile = new Loft(11); pile.w = 5; pile.colors = 5; pile.cols = Array.from({ length: 25 }, () => ({ b: 0, s: [] })); pile.cols.forEach((c, i) => { while (c.s.length < 1 + (i * 7 % 4)) pile.seat(i); }); pile.calm(); pile.cols[14].s.push(pile.make('b')); } return pile; }
 function home() {
-  playing = false; tool = null; $('hud').hidden = true; $('home').hidden = false; $('hcoins').textContent = num(G.coins); $('hstars').textContent = num(Object.values(G.best).reduce((a, b) => a + b, 0));
+  playing = false; tool = null; armed = null; clearTimeout(restT); board.halo(null); $('hud').hidden = true; $('home').hidden = false; $('hcoins').textContent = num(G.coins); $('hstars').textContent = num(Object.values(G.best).reduce((a, b) => a + b, 0));
   const n = next(); $('play').textContent = `${G.runs[n] ? 'Continue' : 'Play'} level ${n}`; $('endless').textContent = G.runs.e ? 'Continue endless' : 'Endless'; $('hrank').textContent = G.rank; $('daily').innerHTML = `Today's loft<small>${G.day === today() ? 'Done for today' : G.runs['t' + today()] ? 'Started' : DAYPAY + ' coins'}</small>`;
   $('kept').textContent = (kept ? 'Saved on this device' : 'Progress cannot be saved here') + '. Version ' + VERSION; board.zoom = 1; board.panX = board.panY = 0; board.pitch = .5; board.show(scenery()); measure();
 }
@@ -76,9 +78,11 @@ function start(n, fresh) {
   let old = null; if (!fresh && G.runs[id]) try { old = Loft.load(G.runs[id]); old.ways(old.hand[0]); old.won(); } catch { old = null; delete G.runs[id]; }
   if (old) L = old; else { const seed = 1 + Math.floor(Math.random() * 1e9); if (n === 'e') L = Loft.endless(seed); else { L = Loft.level(day ? base : n, (G.slide ? SLIDE_DROPS : DROPS)[base - 1], (G.slide ? SLIDE_ALT : ALT)[base - 1]); if (day) { L.mirror(turn); L.daily = key; } L.r = rng(seed); L.n = n; } L.slide = G.slide; }
   $('news').hidden = true; L.slide = G.slide; // a level already begun follows the chosen play style too
-  L.film = true; L.id = id; past = []; queued = null; hinted = false; sel = Math.max(0, L.hand.findIndex(Boolean)); tool = null; playing = true; $('home').hidden = true; $('hud').hidden = false; $('say').classList.remove('on');
+  L.used ||= {}; const lent = !old && !L.endless ? Math.min(9, 3 * Math.floor((G.fails[n] || 0) / 3)) : 0; if (lent) { L.left += lent; L.start += lent; }
+  L.film = true; L.id = id; armed = null; rest(); past = []; queued = null; hinted = false; sel = Math.max(0, L.hand.findIndex(Boolean)); tool = null; playing = true; $('home').hidden = true; $('hud').hidden = false; $('say').classList.remove('on');
   $('lvt').textContent = L.endless ? 'endless score' : day ? "today's score" : `level ${n}, score`; calmAgain(); $('left').hidden = L.endless; board.yaw = Math.PI / 4; level(); hud(); board.show(L); measure();
   if (L.slide && tip('slide')) ; else if (['s', 'i', 'm'].some(k => L.hand.some(b => b?.k === k) && tip(k))) ; else if (L.slide && tip('push')) ; else if (L.endless) tip('e'); else if (!(!L.slide && tip('first')) && !(n !== 1 && tip('turn'))) for (const k of ['p', 'b', 'w', 'd']) if (L.cols.some(c => c && c.s.some(b => b.k === k)) && tip(k)) break;
+  if (lent) say(`This one is tricky. Here are ${lent} extra blocks to help.`, 6000);
   if (L.over()) finish();
 }
 /* the view as a level starts. The button to get back to it shows only once the view has been zoomed or moved */
@@ -120,10 +124,22 @@ $('see').onclick = level;
 function hud(goals = L.goals) { bar();
   $('score').textContent = num(L.score); leftNow(); $('left').classList.toggle('low', !L.endless && L.left <= 3); $('goals').hidden = L.endless;
   const was = [...$('goals').children].map(e => e.dataset.n);
-  $('goals').innerHTML = goals.map((g, i) => `<div class="goal${g.n <= 0 ? ' done' : was[i] !== undefined && +was[i] !== g.n ? ' hit' : ''}" data-n="${g.n}"><img alt="${{ c: 'blocks like this', p: 'parcels', b: 'bells' }[g.k]}" src="${face([{ k: g.k, c: g.c || 0, hp: 1 }])}">${g.n > 0 ? g.n : '✓'}</div>`).join('');
-  $('hand').innerHTML = L.hand.map((b, i) => `<button data-h="${i}" aria-pressed="${i === sel}" aria-label="Block ${i + 1}${b ? { s: ', spring', i: ', ink pot', m: ', comet', x: ', popper', r: ', rainbow' }[b.k] || '' : ''}">${b ? `<img alt="" src="${face([b])}">` : ''}</button>`).join('');
-  $('tools').querySelectorAll('button').forEach(b => { const t = b.dataset.tool; b.disabled = G.coins < PRICE[t] || t === 'undo' && !past.length; b.setAttribute('aria-pressed', tool === t); }); 
+  $('goals').innerHTML = goals.map((g, i) => `<button data-g="${i}" aria-label="Show ${{ c: 'these blocks', p: 'the parcels', b: 'the bells' }[g.k]}, ${Math.max(0, g.n)} to go" class="goal${g.n <= 0 ? ' done' : was[i] !== undefined && +was[i] !== g.n ? ' hit' : ''}" data-n="${g.n}"><img alt="${{ c: 'blocks like this', p: 'parcels', b: 'bells' }[g.k]}" src="${face([{ k: g.k, c: g.c || 0, hp: 1 }])}">${g.n > 0 ? g.n : '✓'}</button>`).join('');
+  $('hand').innerHTML = L.hand.map((b, i) => `<button data-h="${i}" aria-pressed="${i === sel}" aria-label="Block ${i + 1}${b ? { s: ', spring', i: ', ink pot', m: ', comet', x: ', popper', r: ', rainbow' }[b.k] || '' : ''}">${b ? `<img alt="" src="${face([b])}">` : ''}</button>`).join('') + (L.next ? `<div id="next" role="img" aria-label="Next block"><span>next</span><img alt="" src="${face([L.next])}"></div>` : '');
+  $('tools').querySelectorAll('button').forEach(b => { const t = b.dataset.tool; b.disabled = G.coins < price(t) || t === 'undo' && !past.length; b.querySelector('small').textContent = price(t) ? price(t) + ' coins' : 'Free'; b.setAttribute('aria-pressed', tool === t); }); 
 }
+/* the first Hint and the first Undo of every level are free */
+const price = t => (t === 'hint' || t === 'undo') && !L.used?.[t] ? 0 : PRICE[t];
+$('goals').onclick = e => { const g = L.goals[e.target.closest('[data-g]')?.dataset.g]; if (!g || busy) return; board.halo(L.cols.flatMap(c => c ? c.s.filter(b => g.k !== 'c' ? b.k === g.k : b.k !== 'p' && b.k !== 'b' && (b.c === g.c || b.k === 'd' && b.c2 === g.c)).map(b => b.id) : [])); clearTimeout(board.seek); board.seek = setTimeout(() => { if (!busy && !board.ghost) board.halo(null); }, 1800); };
+/* what the aimed move would do */
+board.unaim = () => { $('pops').hidden = true; };
+function foresee(v, h = sel) {
+  if (!G.preview || !v || v.no || !L.hand[h]) return; const o = L.outcome(h, v); if (!o.n) return; board.halo(o.ids);
+  const p = $('pops'), [x, y] = board.screen(v.i, L.cols[v.i].b + L.cols[v.i].s.length + .9); p.textContent = o.win ? 'Finishes the level!' : `Pops ${o.n}${o.chain > 1 ? ', chain of ' + o.chain : ''}`; p.hidden = false; const w = p.offsetWidth, s = $('stage').getBoundingClientRect(); p.style.transform = `translate(${Math.max(s.left, Math.min(s.right - w, x - w / 2))}px,${Math.max(s.top + 4, y - 58)}px)`;
+}
+/* a quiet nudge: the Hint button glows after a long think while its free use is still there */
+let restT; function rest() { clearTimeout(restT); $('tools').classList.remove('nudge'); if (playing && G.hints !== 'off') restT = setTimeout(() => { if (playing && !busy && !price('hint') && !document.querySelector('dialog[open]')) $('tools').classList.add('nudge'); }, 20000); }
+addEventListener('pointerdown', () => rest(), true);
 function leftNow() { $('leftn').textContent = L.left; $('rate').innerHTML = L.endless ? '' : pip(L.left ? stars(L) : 0); }
 function float(text, at) { const [x, y] = board.screen(...at), e = document.createElement('div'); e.className = 'pts'; e.textContent = text; document.body.append(e); const X = Math.max(8, Math.min(innerWidth - e.offsetWidth - 8, x - e.offsetWidth / 2)); e.animate([{ transform: `translate(${X}px,${y - 20}px) scale(.6)`, opacity: 0 }, { transform: `translate(${X}px,${y - 46}px) scale(1.1)`, opacity: 1, offset: .25 }, { transform: `translate(${X}px,${y - 92}px)`, opacity: 0 }], { duration: 1000, easing: 'ease-out' }).onfinish = () => e.remove(); }
 const tell = (k, s) => {
@@ -132,11 +148,11 @@ const tell = (k, s) => {
 };
 const keep = () => { const o = L.save(); delete o.film; G.runs[L.id] = o; save(); };
 async function move(f) { // one turn: play it, act it out, then see where things stand
-  const was = L.save(), boxes = o => o.goals.find(g => g.k === 'p')?.n || 0, b0 = boxes(L), before = new Map(L.cols.flatMap(c => c ? c.s.map(q => [q.id, q.k]) : [])), steps = f(); if (!steps) return false; learn(before, steps); G.rec.parcel += b0 - boxes(L); busy = true; hinted = false; board.aim(null); board.hint(null); past.push(was); if (past.length > 12) past.shift(); tool = null; if (!L.won()) keep(); leftNow();
+  const was = L.save(), boxes = o => o.goals.find(g => g.k === 'p')?.n || 0, b0 = boxes(L), before = new Map(L.cols.flatMap(c => c ? c.s.map(q => [q.id, q.k]) : [])), steps = f(); if (!steps) return false; learn(before, steps); G.rec.parcel += b0 - boxes(L); busy = true; hinted = false; armed = null; board.aim(null); board.hint(null); past.push(was); if (past.length > 12) past.shift(); tool = null; if (!L.won()) keep(); leftNow();
   try { await board.act(steps, tell); } finally { busy = false; } if (!L.hand[sel]) sel = L.hand.findIndex(Boolean); hud(); ['x', 'r', 's', 'i', 'm'].some(k => L.hand.some(b => b?.k === k) && tip(k));
   if (L.won() || L.over()) { finish(); return true; }
   // a tap made while things were still moving counts now
-  const q = queued; queued = null; if (q && playing && performance.now() - q.t < 4000) place(wayAt(q.x, q.y)); return true;
+  const q = queued; queued = null; if (q && playing && !G.careful && performance.now() - q.t < 4000) place(wayAt(q.x, q.y)); return true;
 }
 function place(v) { // v is a move from wayAt
   if (busy || !v) return; if (v.no) { snd.key('no'); return say(L.slide ? 'No row leads there now. Try an arrow at the edge.' : 'That column is full.', 2200); }
@@ -144,17 +160,18 @@ function place(v) { // v is a move from wayAt
 }
 function finish() {
   // the screen is held until the window is up, so nothing can be played or counted twice
-  busy = true; queued = null; board.aim(null); const up1 = ms => setTimeout(() => { busy = false; e.showModal(); }, ms), e = $('end'), b = (t, f, go) => { const x = document.createElement('button'); x.className = 'btn' + (go ? ' go' : ''); x.textContent = t; x.onclick = () => { e.close(); f(); }; return x; };
+  busy = true; queued = null; board.aim(null); const e = $('end'), up1 = (ms, st = 0) => { const open = () => { if (!hurry) return; hurry = null; clearTimeout(t); busy = false; e.showModal(); for (let i = 0; i < st; i++) setTimeout(() => e.open && snd.key('*' + i), still() ? 0 : 420 + i * 260); }, t = setTimeout(open, ms); hurry = open; }, b = (t, f, go) => { const x = document.createElement('button'); x.className = 'btn' + (go ? ' go' : ''); x.textContent = t; x.onclick = () => { e.close(); f(); }; return x; };
   $('est').innerHTML = '';
-  if (L.won()) { delete G.runs[L.id]; G.lost = 0; } else if (!L.endless) G.lost++;
+  if (L.won()) { delete G.runs[L.id]; G.lost = 0; delete G.fails[L.n]; } else if (!L.endless) { G.lost++; G.fails[L.n] = (G.fails[L.n] || 0) + 1; }
+  const more = Math.ceil(L.start * (stars(L) === 1 ? .12 : .3)) - L.left, star = L.won() && stars(L) < 3 ? ` ${many(more, 'more block', 'more blocks')} to spare would earn another star.` : '';
   if (L.won() && L.daily) {
-    const first = G.day !== L.daily, st = stars(L), pay = first ? DAYPAY : 3; if (first) { G.day = L.daily; G.rec.days++; } G.coins += pay; const up = earnPoints(L.score); save(); snd.key('win'); celebrate(G.cel);
-    $('et').textContent = "Today's loft is done"; $('est').innerHTML = pip(st); $('ep').textContent = `${num(L.score)} points with ${many(L.left, 'block')} to spare. You earned ${pay} coins.${up} A new loft comes tomorrow.`; $('eb').replaceChildren(b('Play it again', () => start('t', true)), b('Menu', home, true)); return up1(still() ? 200 : 1300);
+    const first = G.day !== L.daily, st = stars(L), pay = first ? DAYPAY : 3; if (first) { G.day = L.daily; G.rec.days++; } G.coins += pay; const up = earnPoints(L.score); save(); snd.key('win'); board.cheer(); celebrate(G.cel);
+    $('et').textContent = "Today's loft is done"; $('est').innerHTML = medals(st); $('ep').textContent = `${num(L.score)} points with ${many(L.left, 'block')} to spare. You earned ${pay} coins.${up}${star} A new loft comes tomorrow.`; $('eb').replaceChildren(b('Play it again', () => start('t', true)), b('Menu', home, true)); return up1(still() ? 200 : 2300, st);
   }
   if (L.won()) {
-    const n = L.n, st = stars(L), old = G.best[n] || 0, pay = old ? Math.max(3, (st - old) * 10) : 20 + st * 10; G.coins += pay; G.best[n] = Math.max(old, st); const up = earnPoints(L.score); save(); snd.key('win'); celebrate(G.cel);
-    $('et').textContent = `Level ${n} complete`; $('est').innerHTML = pip(st); $('ep').textContent = `${num(L.score)} points with ${many(L.left, 'block')} to spare. You earned ${pay} coins.${up} You have ${num(G.coins)}.`;
-    $('eb').replaceChildren(b('Menu', home), b('Replay', () => start(n, true)), b(`Level ${n + 1}`, () => start(n + 1), true)); return up1(still() ? 200 : 1300);
+    const n = L.n, st = stars(L), old = G.best[n] || 0, pay = old ? Math.max(3, (st - old) * 10) : 20 + st * 10; G.coins += pay; G.best[n] = Math.max(old, st); const top = G.top[n] && L.score > G.top[n] ? ' That is your best score here.' : ''; G.top[n] = Math.max(G.top[n] || 0, L.score); const up = earnPoints(L.score); save(); snd.key('win'); board.cheer(); celebrate(G.cel);
+    $('et').textContent = `Level ${n} complete`; $('est').innerHTML = medals(st); $('ep').textContent = `${num(L.score)} points with ${many(L.left, 'block')} to spare. You earned ${pay} coins.${up}${top}${star}`;
+    $('eb').replaceChildren(b('Menu', home), b('Replay', () => start(n, true)), b(`Level ${n + 1}`, () => start(n + 1), true)); return up1(still() ? 200 : 2300, st);
   }
   snd.key('lose');
   if (L.endless) {
@@ -163,19 +180,19 @@ function finish() {
   }
   const full = L.stuck(), n = L.n, buttons = [b('Menu', () => { delete G.runs[L.id]; save(); home(); }), b('Try again', () => start(n, true), G.coins < 25)];
   if (!full) { const x = b('5 more blocks, 25 coins', () => { G.coins -= 25; L.left += 5; past = []; keep(); hud(); }, true); x.disabled = G.coins < 25; buttons.push(x); }
-  else if (past.length) { const x = b('Undo, 10 coins', () => useUndo(), true); x.disabled = G.coins < 10; buttons.push(x); }
+  else if (past.length) { const x = b(price('undo') ? 'Undo, 10 coins' : 'Undo, free', () => useUndo(), true); x.disabled = G.coins < price('undo'); buttons.push(x); }
   $('et').textContent = full ? 'No row is open' : 'Out of blocks'; const to = L.goals.filter(g => g.n > 0).map(g => g.k === 'c' ? many(g.n, 'block') + ' in the goal color' : many(g.n, g.k === 'p' ? 'parcel' : 'bell')).join(' and ');
-  $('ep').textContent = `Still to go: ${to}. You have ${num(G.coins)} coins.`; $('eb').replaceChildren(...buttons); up1(500);
+  $('ep').textContent = `Still to go: ${to}. You have ${num(G.coins)} coins.${G.fails[n] % 3 === 0 ? ' Try again and you will get extra blocks.' : ''}`; $('eb').replaceChildren(...buttons); up1(500);
 }
 /* Back or Escape on the results goes to the menu */
 const leaveEnd = () => $('eb').querySelectorAll('button').forEach(b => { if (b.textContent === 'Menu') b.click(); });
 $('end').addEventListener('cancel', e => { e.preventDefault(); leaveEnd(); });
 
 /* ---- paid help ---- */
-function useUndo() { G.coins -= PRICE.undo; L = Loft.load(past.pop()); L.film = true; hinted = false; if (!L.hand[sel]) sel = 0; board.show(L); keep(); hud(); }
+function useUndo() { const used = { ...L.used, undo: 1 }; G.coins -= price('undo'); L = Loft.load(past.pop()); L.used = used; L.film = true; armed = null; hinted = false; if (!L.hand[sel]) sel = 0; board.show(L); keep(); hud(); }
 $('tools').onclick = async e => {
-  const t = e.target.closest('button')?.dataset.tool; if (!t || busy || G.coins < PRICE[t]) return; snd.key();
-  if (t === 'hint') { const b = hinted || L.best(); if (!b) return; if (!hinted) { G.coins -= 5; save(); } tool = null; sel = b.h; hud(); hinted = b; board.hint(b, L.hand[b.h]); say(b.push ? 'This one goes in underneath. Start it from the yellow arrow.' : b.move ? 'Push this block in from the yellow arrow.' : b.hit ? 'Send the comet through these blocks.' : L.slide ? 'Slide this block in from a yellow arrow.' : 'Drop this block on the yellow square.', 3500); }
+  const t = e.target.closest('button')?.dataset.tool; if (!t || busy || G.coins < price(t)) return; snd.key();
+  if (t === 'hint') { const b = hinted || L.best(); if (!b) return; if (!hinted) { G.coins -= price('hint'); L.used = { ...L.used, hint: 1 }; keep(); } tool = null; sel = b.h; hud(); hinted = b; armed = null; board.hint(b, L.hand[b.h]); foresee(b, b.h); say(b.push ? 'This one goes in underneath. Start it from the yellow arrow.' : b.move ? 'Push this block in from the yellow arrow.' : b.hit ? 'Send the comet through these blocks.' : L.slide ? 'Slide this block in from a yellow arrow.' : 'Drop this block on the yellow square.', 3500); }
   else if (t === 'undo' && past.length) useUndo();
   else if (t === 'swap') { if (!L.hand.some(b => b.k === 'c')) return say('Your blocks are all special. Use one first.', 2500); G.coins -= 5; past.push(L.save()); L.redeal(); hinted = false; board.hint(null); keep(); hud(); }
   else if (t === 'hammer') { tool = tool ? null : t; hud(); if (tool) say('Tap any block to remove it. Bells are too tough.', 4000); }
@@ -185,19 +202,22 @@ const smash = async d => { if (!d?.id) return; const got = await move(() => { co
 /* ---- touch: tap to drop, drag to turn, pinch to zoom, or drag a block from the hand ---- */
 const P = new Map(); let turned = false, pinch = 0, pull = null; const gl = $('gl');
 const wayAt = (x, y) => { const b = L.hand[sel], d = board.pick(x, y), n = d ? d.lane ?? -1 : board.nearGate(x, y); if (n >= 0) return L.way(n, b); return d ? L.wayTo(d.col, d.y, b) || { no: true, i: d.col } : null; }; // an arrow stands for its row's move
-const aimAt = v => board.aim(v && !v.no ? v : null, L.hand[sel]), sameWay = (a, b) => a === b || !!a && !!b && a.i === b.i && a.y === b.y && a.lane === b.lane;
-gl.onpointerdown = e => { if (!playing) return; gl.setPointerCapture?.(e.pointerId); P.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY }); if (P.size === 1) { turned = false; if (!busy && !tool) aimAt(wayAt(e.clientX, e.clientY)); } else { turned = true; pinch = 0; board.aim(null); } };
+const aimAt = v => { board.aim(v && !v.no ? v : null, L.hand[sel]); foresee(v); }, sameWay = (a, b) => a === b || !!a && !!b && a.i === b.i && a.y === b.y && a.lane === b.lane;
+gl.onpointerdown = e => { if (!playing) return; if (hurry) return hurry(); gl.setPointerCapture?.(e.pointerId); P.set(e.pointerId, { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY }); if (P.size === 1) { turned = false; if (!busy && !tool) aimAt(wayAt(e.clientX, e.clientY)); } else { turned = true; pinch = 0; board.aim(null); } };
 gl.onpointermove = e => {
-  if (!playing) return; const p = P.get(e.pointerId); if (!p) { if (e.pointerType === 'mouse' && !busy && !tool && !P.size) hover(e); return; }
+  if (!playing) return; const p = P.get(e.pointerId); if (!p) { if (e.pointerType === 'mouse' && !busy && !tool && !P.size && !armed) hover(e); return; }
   const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY;
   if (P.size === 2) { const [a, b] = [...P.values()], d = Math.hypot(a.x - b.x, a.y - b.y); board.pan(dx / 2, dy / 2); if (pinch) { board.zoom = Math.max(.7, Math.min(2.2, board.zoom * d / pinch)); board.dirty = true; } pinch = d; moved(); return; }
-  if (!turned && Math.hypot(p.x - p.x0, p.y - p.y0) > 14) { turned = true; board.aim(null); } if (turned) board.turn(dx, dy);
+  if (!turned && Math.hypot(p.x - p.x0, p.y - p.y0) > 14) { turned = true; armed = null; board.aim(null); } if (turned) board.turn(dx, dy);
 };
 let over; function hover(e) { const v = wayAt(e.clientX, e.clientY); if (over === undefined || !sameWay(v, over)) { over = v; aimAt(v); } }
-const up = e => { const p = P.get(e.pointerId); P.delete(e.pointerId); if (!p || !playing) return; pinch = 0; if (turned || P.size || e.type === 'pointercancel') return board.aim(null); if (busy) { queued = { x: e.clientX, y: e.clientY, t: performance.now() }; return; } if (tool) return smash(board.pick(e.clientX, e.clientY)); const v = wayAt(e.clientX, e.clientY); board.aim(null); over = undefined; place(v); };
-gl.onpointerup = gl.onpointercancel = up; gl.onpointerleave = () => { if (!P.size && playing) board.aim(null); over = undefined; };
+const up = e => { const p = P.get(e.pointerId); P.delete(e.pointerId); if (!p || !playing) return; pinch = 0; if (turned || P.size || e.type === 'pointercancel') return board.aim(null); if (busy) { queued = { x: e.clientX, y: e.clientY, t: performance.now() }; return; } if (tool) return smash(board.pick(e.clientX, e.clientY)); const v = wayAt(e.clientX, e.clientY); over = undefined;
+  // with careful taps on, the first tap shows the move and a second tap on the same spot plays it
+  if (G.careful && v && !v.no && !sameWay(v, armed)) { armed = v; aimAt(v); if (!G.told.twice) { G.told.twice = 1; say('Tap the same spot again to play it.', 4000); } return; }
+  armed = null; board.aim(null); place(v); };
+gl.onpointerup = gl.onpointercancel = up; gl.onpointerleave = () => { if (!P.size && playing && !armed) board.aim(null); over = undefined; };
 gl.addEventListener('wheel', e => { if (playing) { board.zoom = Math.max(.7, Math.min(2.2, board.zoom * (1 - e.deltaY * .001))); board.dirty = true; moved(); } }, { passive: true });
-const choose = i => { if (!L.hand[i]) return; sel = i; over = undefined; if (!busy) board.hint(null); tool = null; snd.tap('up'); $('hand').querySelectorAll('button').forEach((b, k) => b.setAttribute('aria-pressed', k === i)); if (!busy) bar(); $('tools').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', false)); };
+const choose = i => { if (!L.hand[i]) return; sel = i; over = undefined; armed = null; if (!busy) { board.aim(null); board.hint(null); } tool = null; snd.tap('up'); $('hand').querySelectorAll('button').forEach((b, k) => b.setAttribute('aria-pressed', k === i)); if (!busy) bar(); $('tools').querySelectorAll('button').forEach(b => b.setAttribute('aria-pressed', false)); };
 $('hand').onpointerdown = e => { const b = e.target.closest('button'); if (!b) return; $('hand').setPointerCapture(e.pointerId); choose(+b.dataset.h); pull = { x: e.clientX, y: e.clientY, on: false }; };
 $('hand').onpointermove = e => { if (!pull || busy) return; if (!pull.on && Math.hypot(e.clientX - pull.x, e.clientY - pull.y) < 24) return; pull.on = true; const lift = e.pointerType === 'mouse' ? 0 : 44, v = wayAt(e.clientX, e.clientY - lift); if (!sameWay(v, pull.v)) { pull.v = v; aimAt(v); } };
 $('hand').onpointerup = () => { const q = pull; pull = null; if (q?.on) { board.aim(null); place(q.v); } }; $('hand').onpointercancel = () => { pull = null; board.aim(null); };
@@ -226,9 +246,12 @@ $('mload').onclick = () => {
 };
 
 /* ---- level list ---- */
-let page = 0; const PER = 40;
-function map() { const from = page * PER + 1; $('mt').textContent = `Levels ${from} to ${from + PER - 1}`; $('mapp').textContent = `You have finished ${done()}. You can skip up to two unfinished levels.`; $('prev').disabled = !page; $('grid').innerHTML = Array.from({ length: PER }, (_, k) => { const n = from + k, b = G.best[n]; return `<button data-n="${n}" ${canPlay(n) ? '' : 'disabled'} class="${canPlay(n) && !b ? 'open' : ''}" aria-label="Level ${n}">${n}<small>${b ? pip(b) : G.runs[n] ? 'Started' : canPlay(n) ? 'Play' : ''}</small></button>`; }).join(''); }
-$('map').onclick = () => { page = Math.floor((next() - 1) / PER); map(); $('mapd').showModal(); }; $('prev').onclick = () => { page--; map(); }; $('later').onclick = () => { page++; map(); };
+let page = 0, polish = false; $('missing').onclick = () => { polish = !polish; map(); }; const PER = 40;
+function map() {
+  $('missing').textContent = polish ? 'Show all levels' : 'Levels missing stars'; $('prev').hidden = $('later').hidden = polish;
+  if (polish) { const ns = Object.keys(G.best).map(Number).filter(n => G.best[n] < 3).sort((a, b) => a - b).slice(0, 80); $('mt').textContent = 'Levels missing stars'; $('mapp').textContent = ns.length ? 'Every new star pays 10 coins.' : 'None! Every level you have finished has three stars.'; $('grid').innerHTML = ns.map(n => `<button data-n="${n}" aria-label="Level ${n}">${n}<small>${pip(G.best[n])}</small></button>`).join(''); return; }
+  const from = page * PER + 1; $('mt').textContent = `Levels ${from} to ${from + PER - 1}`; $('mapp').textContent = `You have finished ${done()}. You can skip up to two unfinished levels.`; $('prev').disabled = !page; $('grid').innerHTML = Array.from({ length: PER }, (_, k) => { const n = from + k, b = G.best[n]; return `<button data-n="${n}" ${canPlay(n) ? '' : 'disabled'} class="${canPlay(n) && !b ? 'open' : ''}" aria-label="Level ${n}">${n}<small>${b ? pip(b) : G.runs[n] ? 'Started' : canPlay(n) ? 'Play' : ''}</small></button>`; }).join(''); }
+$('map').onclick = () => { page = Math.floor((next() - 1) / PER); polish = false; map(); $('mapd').showModal(); }; $('prev').onclick = () => { page--; map(); }; $('later').onclick = () => { page++; map(); };
 $('grid').onclick = e => { const n = +e.target.closest('button')?.dataset.n; if (n && canPlay(n)) { $('mapd').close(); start(n); } };
 
 /* ---- shop, laid out like Tilework's ---- */
@@ -237,44 +260,54 @@ const has = x => !x.price || G.own.includes(x.id), parts = s => Object.entries(s
 const costOf = (x, c) => c === 'set' ? setCost(x) : has(x) ? 0 : x.price, inUse = (x, c) => c === 'set' ? parts(x).every(([k, p]) => G[k] === p.id) : G[c] === x.id;
 const trio = [0, 2, 1].map(c => ({ k: 'c', c })), KIND = { bg: 'Background', skin: 'Blocks', snd: 'Sound', pal: 'Colors', cel: 'Win effect' };
 function pic(x, c) {
-  if (c === 'bg') return `<div class="pic" data-bg="${x.id}"></div>`; if (c === 'snd') return `<div class="pic">${icon(x.i)}</div>`; if (c === 'cel') return `<div class="pic">${x.m.slice(0, 2).map(icon).join('')}</div>`;
-  const of = { ...G, ...(c === 'set' ? x.of : { [c]: x.id }) }, list = c === 'pal' ? [...trio, ...[3, 4, 5].map(c => ({ k: 'c', c }))] : trio;
-  return `<div class="pic"${c === 'set' ? ` data-bg="${of.bg}"` : ''}><img alt="" src="${face(list, lookNow(of), c === 'pal' ? 330 : 240, 108)}"></div>`;
+  const of = { ...G, ...(c === 'set' ? x.of : { [c]: x.id }) }, cels = c === 'cel' || c === 'set' && !x.of.skin && !x.of.pal;
+  if (c === 'bg') return `<span class="pic${x.ink ? ' dim' : ''}" data-bg="${x.id}"></span>`; if (c === 'snd') return `<span class="pic">${icon(x.i)}</span>`;
+  if (c === 'cel') return x.paint ? `<span class="pic" style="background-image:url(${cheer.still(x.id, lookNow().hex)})"></span>` : `<span class="pic">${x.m.slice(0, 2).map(icon).join('')}</span>`;
+  const list = c === 'pal' ? [...trio, ...[3, 4, 5].map(c => ({ k: 'c', c }))] : trio;
+  return `<span class="pic"${c === 'set' ? ` data-bg="${of.bg}"` : ''}><img alt="" src="${face(list, lookNow(of), c === 'pal' ? 330 : 240, 108)}"></span>`;
 }
+let shown = null;
 function goods(msg = '') {
   $('bal').textContent = num(G.coins) + ' coins'; $('shopmsg').textContent = msg; $('tabs').querySelectorAll('button').forEach(b => b.setAttribute('aria-selected', b.dataset.t === tab));
-  $('goods').innerHTML = listOf(tab).map(x => {
-    const cost = costOf(x, tab), on = !cost && inUse(x, tab), t = tab === 'snd' ? 'Hear it' : tab === 'cel' ? 'Watch' : 'Preview';
-    return `<div class="item">${pic(x, tab)}<strong>${x.name}</strong>${tab === 'set' ? `<p>${parts(x).map(([c, p]) => p.name + { snd: ' sound', pal: ' colors', cel: ' win', skin: ' blocks', bg: ' background' }[c]).join(', ')}</p>` : ''}<div class="acts"><button class="btn" data-try="${x.id}" aria-label="${t}: ${x.name}">${t}</button><button class="btn${cost && G.coins >= cost ? ' go' : ''}" data-id="${x.id}" ${on ? 'disabled' : ''} aria-label="${x.name}, ${on ? 'in use' : cost ? 'buy for ' + cost + ' coins' : 'use'}">${on ? 'In use' : cost || 'Use'}</button></div></div>`;
-  }).join(''); $('goods').querySelectorAll('[data-bg]').forEach(p => { wallpaper(p, item('bg', p.dataset.bg), p.children.length ? .6 : 1, '190px'); });
+  const card = x => { const cost = costOf(x, tab), on = !cost && inUse(x, tab); return `<button class="item" data-try="${x.id}" aria-pressed="${x.id === shown}">${pic(x, tab)}<strong>${x.name}</strong><span class="tag${on ? ' on' : cost && G.coins >= cost ? ' can' : ''}">${on ? 'In use' : cost ? num(cost) + ' coins' : 'Yours'}</span></button>`; };
+  const all = listOf(tab), old = all.filter(x => !x.n); $('goods').innerHTML = all.filter(x => x.n).map(card).join('') + (old.length ? `<h3>Classics<small>Lighter themes from the first shop</small></h3>${old.map(card).join('')}` : '');
+  $('goods').querySelectorAll('[data-bg]').forEach(p => wallpaper(p, item('bg', p.dataset.bg), p.children.length ? .6 : 1, '190px')); if (demo) demo.dirty = true;
 }
 function buy(id) {
   const c = kindOf(id), x = listOf(c).find(x => x.id === id), cost = costOf(x, c); let msg = '';
-  if (cost) { if (G.coins < cost) { snd.key('no'); return goods(`${x.name} costs ${cost}. You need ${cost - G.coins} more coins.`); } G.coins -= cost; for (const p of c === 'set' ? parts(x).map(p => p[1]) : [x]) if (!has(p)) G.own.push(p.id); snd.key('coin'); msg = `${x.name} is yours and in use.`; }
-  if (c === 'set') for (const [k, p] of parts(x)) G[k] = p.id; else G[c] = x.id; const y = $('store').scrollTop; save(); dress(); home(); goods(msg); $('store').scrollTop = y;
+  if (cost) { if (G.coins < cost) { snd.key('no'); return $('shopmsg').textContent = `You need ${num(cost - G.coins)} more coins.`; } G.coins -= cost; for (const p of c === 'set' ? parts(x).map(p => p[1]) : [x]) if (!has(p)) G.own.push(p.id); snd.key('coin'); msg = `${x.name} is yours and in use.`; }
+  if (c === 'set') for (const [k, p] of parts(x)) G[k] = p.id; else G[c] = x.id; const y = $('goods').scrollTop; save(); dress(); home(); goods(msg); $('goods').scrollTop = y; label(); if (cost && !still()) celebrate(G.cel, $('mock'));
 }
-$('shop').onclick = () => { goods(); $('store').showModal(); $('store').scrollTop = 0; }; $('tabs').onclick = e => { const t = e.target.closest('[data-t]')?.dataset.t; if (t && t !== tab) { tab = t; goods(); } };
-$('goods').onclick = e => { const t = e.target.closest('[data-try]')?.dataset.try; if (t) { const k = kindOf(t); if (k === 'snd') snd.demo(t); else if (k === 'cel') celebrate(t); else peek(t); return; } const b = e.target.closest('[data-id]'); if (b) buy(b.dataset.id); };
+/* the item on show at the front of the shop, and its button */
+function label() { const c = kindOf(shown), x = listOf(c).find(x => x.id === shown), of = c === 'set' ? x.of : { [c]: shown }, cost = costOf(x, c), b = $('lbuy'); $('lt').textContent = x.name; b.disabled = !cost && inUse(x, c) || G.coins < cost; b.textContent = !cost ? inUse(x, c) ? 'In use' : 'Use' : G.coins < cost ? `${num(cost - G.coins)} short` : `Buy, ${num(cost)}`; $('mlist').innerHTML = c === 'set' ? Object.keys(KIND).filter(k => k in of).map(k => `<li data-k="${k}">${item(k, of[k]).name}</li>`).join('') : `<li>${KIND[c]}</li>`; $('goods').querySelectorAll('.item').forEach(e => e.setAttribute('aria-pressed', e.dataset.try === shown)); }
+function peek(id, quiet) { const c = kindOf(id), x = listOf(c).find(x => x.id === id); shown = id; peek.on = { ...G, ...(c === 'set' ? x.of : { [c]: id }) }; peek.c = c; $('shopmsg').textContent = ''; label(); show(quiet); }
+$('shop').onclick = () => { tab = 'set'; shown = SETS[0].id; $('store').showModal(); goods(); $('goods').scrollTop = $('tabs').scrollLeft = 0; peek(shown, true); };
+$('tabs').onclick = e => { const t = e.target.closest('[data-t]')?.dataset.t; if (t && t !== tab) { tab = t; goods(); $('goods').scrollTop = 0; e.target.closest('[data-t]').scrollIntoView({ inline: 'center', block: 'nearest' }); } };
+$('goods').onclick = e => { const t = e.target.closest('[data-try]')?.dataset.try; if (t) peek(t); };
 
-/* preview: a tiny loft wearing the set or item plays one chain by itself, then the win effect */
+/* a tiny loft wearing the item plays one chain by itself, then the win effect */
 let turnNo = 0;
-function peek(id) { const c = kindOf(id), x = listOf(c).find(x => x.id === id), of = c === 'set' ? x.of : { [c]: id }, cost = costOf(x, c), b = $('lbuy'); peek.on = { ...G, ...of }; $('lt').textContent = x.name; b.dataset.id = id; b.disabled = !cost && inUse(x, c) || G.coins < cost; b.textContent = !cost ? inUse(x, c) ? 'In use' : 'Use' : G.coins < cost ? `${cost - G.coins} short` : `Buy, ${cost}`; $('mlist').innerHTML = Object.keys(KIND).filter(k => k in of).map(k => `<li data-k="${k}">${KIND[k]}: <b>${item(k, of[k]).name}</b></li>`).join(''); $('look').showModal(); show(); }
-async function show() {
-  const me = ++turnNo, on = peek.on, t = item('bg', on.bg), m = $('mock'), wait = ms => new Promise(r => setTimeout(r, ms)), ok = () => me === turnNo && $('look').open, now = k => $('mlist').querySelectorAll('li').forEach(l => l.classList.toggle('now', l.dataset.k === k));
+const fitDemo = () => { const m = $('mock'); demo.frame(m.clientWidth, m.clientHeight, { x: 0, y: 0, w: m.clientWidth, h: m.clientHeight - Math.min(90, m.clientHeight * .28) }); };
+async function show(quiet) {
+  const me = ++turnNo, on = peek.on, t = item('bg', on.bg), m = $('mock'), wait = ms => new Promise(r => setTimeout(r, ms)), ok = () => me === turnNo && $('store').open, now = k => $('mlist').querySelectorAll('li').forEach(l => l.classList.toggle('now', l.dataset.k === k));
   $('fx')?.remove(); wallpaper(m, t, .6, '190px'); demo ||= new Board(small()); demo.root.visible = true; demo.calm = still();
   const D = new Loft(3); Object.assign(D, { w: 3, colors: 6, film: true, endless: false, left: 99, goals: [], cols: [[0, 1], [2], [4, 3], [1], [2, 0], [3], [5], [4, 0], [1]].map(s => ({ b: 0, s: s.map(c => D.make('c', c)) })), hand: [D.make('c', 2), D.make('c', 0), D.make('c', 0)] });
-  demo.look = lookNow(on); demo.theme = t; demo.yaw = .75; demo.pitch = .62; demo.show(D); demo.frame(m.clientWidth, m.clientHeight, { x: 0, y: 0, w: m.clientWidth, h: m.clientHeight }); now('');
+  demo.look = lookNow(on); demo.theme = t; demo.yaw = .75; demo.pitch = .62; demo.show(D); fitDemo(); now(''); if (quiet) return;
   const tellD = (k, s) => { if (!ok()) return; if (k === 'land') { now('snd'); snd.tap('down', 2, on.snd, true); } else if (k === 'pop') snd.tap('big', 5, on.snd, true); };
-  await wait(500); for (const [h, i] of [[0, 1], [1, 0], [2, 3]]) { if (!ok()) return; const steps = D.drop(h, i); if (steps) await demo.act(steps, tellD); await wait(260); }
-  if (!ok()) return; now('cel'); celebrate(on.cel, m); await wait(3800); if (ok()) now('');
+  // a win effect or a background shows at once, without waiting for the chain
+  if (!['cel', 'bg'].includes(peek.c)) { await wait(350); for (const [h, i] of [[0, 1], [1, 0], [2, 3]]) { if (!ok()) return; const steps = D.drop(h, i); if (steps) await demo.act(steps, tellD); await wait(200); } }
+  if (!ok() || !['cel', 'set'].includes(peek.c)) return; now('cel'); if (still()) $('shopmsg').textContent = 'Movement is set to calm, so win effects stay off.'; else { demo.cheer(); celebrate(on.cel, m, demo.look.hex); } await wait(3800); if (ok()) now('');
 }
-$('lagain').onclick = show; $('lbuy').onclick = () => { const id = $('lbuy').dataset.id; $('look').close(); buy(id); }; $('look').onclose = () => { turnNo++; if ($('mock').contains($('fx'))) $('fx').remove(); if (demo) demo.root.visible = false; };
+$('lagain').onclick = () => { $('shopmsg').textContent = ''; show(); }; $('lbuy').onclick = () => buy(shown);
+$('store').addEventListener('close', () => { turnNo++; if ($('mock').contains($('fx'))) $('fx').remove(); if (demo) demo.root.visible = false; });
 
 /* sets the stage for one win effect's show(), then clears it away (from Tilework) */
-function celebrate(id, stage) {
-  if (still()) { if ($('store').open) $('shopmsg').textContent = 'Movement is set to calm, so win effects stay off. You can change that in Settings and help.'; return; }
-  $('fx')?.remove(); const host = stage || ($('store').open ? $('store') : document.body), fx = document.createElement('div'), W = stage ? stage.clientWidth : innerWidth, H = stage ? stage.clientHeight : innerHeight; fx.id = 'fx'; fx.setAttribute('aria-hidden', 'true');
-  if (host.id === 'store') { const r = host.getBoundingClientRect(); fx.style.cssText = `position:fixed;left:${0}px;top:${0}px;width:${W}px;height:${H}px`; } host.append(fx);
+function celebrate(id, stage, colors = lookNow().hex) {
+  if (still()) return; $('fx')?.remove(); const fx = document.createElement('div'), W = stage ? stage.clientWidth : innerWidth, H = stage ? stage.clientHeight : innerHeight, it = item('cel', id) || CELS[0]; fx.id = 'fx'; fx.setAttribute('aria-hidden', 'true'); (stage || document.body).append(fx);
+  if (it.paint) { // drawn at a steady size, so big tablets stay smooth
+    const c = document.createElement('canvas'), q = Math.min(1, 800 / Math.max(W, H)), g = c.getContext('2d'), t0 = performance.now(); c.width = W * q; c.height = H * q; fx.append(c);
+    const run = () => { const t = (performance.now() - t0) / 1000; if (!fx.isConnected) return; if (t > cheer.LONG) return fx.remove(); cheer.paint(it.id, g, t, c.width, c.height, colors); requestAnimationFrame(run); }; return run();
+  }
   const add = html => { fx.insertAdjacentHTML('beforeend', html); return fx.lastElementChild; }, n = v => +v.toFixed(3);
   const k = {
     W, H, R: (a, b) => a + Math.random() * (b - a),
@@ -282,15 +315,16 @@ function celebrate(id, stage) {
     wide(pic, sec, frames) { add(`<svg viewBox="0 0 ${W} ${H}" width="${W}" height="${H}">${pic}</svg>`).animate(frames, { duration: sec * 1000, fill: 'both', easing: 'ease-in-out' }); },
     shake(sec) { (stage ? $('gl2') : gl).animate(Array.from({ length: Math.round(sec * 22) }, (_, i) => ({ transform: i % 2 ? `translate(${n(k.R(-3, 3))}px,${n(k.R(-4, 4))}px)` : 'none' })), { duration: sec * 1000 }); }
   };
-  (item('cel', id) || CELS[0]).show(k); setTimeout(() => fx.remove(), 4600);
+  it.show(k); setTimeout(() => fx.remove(), 4600);
 }
 
 /* ---- settings ---- */
 const VOL = [[.45, 'Quiet'], [1, 'Normal'], [1.8, 'Loud']], yes = b => b ? 'On' : 'Off';
-function settings() { $('o-sound').textContent = yes(G.sound); $('o-vol').textContent = (VOL.find(v => v[0] === G.vol) || VOL[1])[1]; $('o-signs').textContent = yes(G.signs); $('o-calm').textContent = yes(G.calm); $('o-hints').textContent = { auto: 'When needed', on: 'Always', off: 'Off' }[G.hints] || 'When needed'; $('o-style').textContent = G.slide ? 'Slide in' : 'Drop in'; }
+function settings() { $('o-sound').textContent = yes(G.sound); $('o-vol').textContent = (VOL.find(v => v[0] === G.vol) || VOL[1])[1]; $('o-signs').textContent = yes(G.signs); $('o-calm').textContent = yes(G.calm); $('o-hints').textContent = { auto: 'When needed', on: 'Always', off: 'Off' }[G.hints] || 'When needed'; $('o-pre').textContent = yes(G.preview); $('o-care').textContent = yes(G.careful); $('o-left').textContent = G.lefty ? 'Left' : 'Right'; $('o-speed').textContent = (PACE.find(v => v[0] === G.speed) || PACE[1])[1]; $('o-style').textContent = G.slide ? 'Slide in' : 'Drop in'; }
 $('opts').onclick = () => { settings(); if (app) { $('link').value = app.link(); $('lmsg').textContent = !$('newver').hidden ? 'An update is ready on the main menu.' : $('link').value ? '' : 'No link yet. The game works fine without one.'; } $('setd').showModal(); $('setd').scrollTop = 0; };
+const PACE = [[.7, 'Relaxed'], [1, 'Normal'], [1.7, 'Fast']];
 const flip = f => () => { f(); save(); dress(); settings(); snd.tap('down'); };
-$('o-sound').onclick = flip(() => G.sound = !G.sound); $('o-vol').onclick = flip(() => G.vol = VOL[(VOL.findIndex(v => v[0] === G.vol) + 1) % 3][0]); $('o-style').onclick = flip(() => G.slide = !G.slide); $('o-hints').onclick = flip(() => { G.hints = { auto: 'on', on: 'off', off: 'auto' }[G.hints] || 'auto'; if (G.hints === 'auto') G.skill = {}; }); $('o-signs').onclick = flip(() => G.signs = !G.signs); $('o-calm').onclick = flip(() => G.calm = !G.calm);
+$('o-sound').onclick = flip(() => G.sound = !G.sound); $('o-vol').onclick = flip(() => G.vol = VOL[(VOL.findIndex(v => v[0] === G.vol) + 1) % 3][0]); $('o-pre').onclick = flip(() => G.preview = !G.preview); $('o-care').onclick = flip(() => G.careful = !G.careful); $('o-left').onclick = flip(() => G.lefty = !G.lefty); $('o-speed').onclick = flip(() => G.speed = PACE[(PACE.findIndex(v => v[0] === G.speed) + 1) % 3][0]); $('o-style').onclick = flip(() => G.slide = !G.slide); $('o-hints').onclick = flip(() => { G.hints = { auto: 'on', on: 'off', off: 'auto' }[G.hints] || 'auto'; if (G.hints === 'auto') G.skill = {}; }); $('o-signs').onclick = flip(() => G.signs = !G.signs); $('o-calm').onclick = flip(() => G.calm = !G.calm);
 
 /* ---- updates, in the Android app only. The app downloads and checks them; this is just the buttons ---- */
 if (app) {
@@ -303,9 +337,9 @@ if (app) {
 /* the tablet's Back button: closes what is open, then the level, then the game */
 window.goBack = () => { const d = [...document.querySelectorAll('dialog[open]')].pop(); if (d) { if (d.id === 'end') leaveEnd(); else d.close(); return true; } if (playing) { if (!busy) home(); return true; } return false; };
 
-document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => b.closest('dialog').close()); $('store').addEventListener('close', () => { if ($('store').contains($('fx'))) $('fx').remove(); });
+document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => b.closest('dialog').close());
 addEventListener('click', e => { if (e.target.closest('button:not([data-tool],[data-h],[data-try],[data-id])')) snd.key(); }, true); addEventListener('pointerup', () => snd.wake());
-addEventListener('resize', () => measure()); document.addEventListener('visibilitychange', () => { if (document.hidden) { snd.hush(); save(); } });
+addEventListener('resize', () => { measure(); if (demo && $('store').open) fitDemo(); }); document.addEventListener('visibilitychange', () => { if (document.hidden) { snd.hush(); save(); } });
 gl.addEventListener('webglcontextrestored', () => { board.dirty = board.stale = true; });
 matchMedia('(prefers-reduced-motion:reduce)').addEventListener?.('change', () => { board.calm = still(); });
 window.__t = { get G() { return G; }, set G(v) { G = v; }, get L() { return L; }, get busy() { return busy; }, board, start, home, place: (i, lane = -1, h = sel) => { sel = h; const b = L.hand[h]; place(L.ways(b).find(v => v.i === i && v.lane === lane) || L.wayTo(i, undefined, b) || L.ways(b)[0]); }, dress, save, face, buy, finish };

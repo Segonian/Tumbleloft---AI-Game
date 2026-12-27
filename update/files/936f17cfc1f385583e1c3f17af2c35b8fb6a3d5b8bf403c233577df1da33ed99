@@ -1,6 +1,6 @@
 /* Tumbleloft in 3D: block bodies, face patterns, the board, and the animations */
 import * as T from './three.js';
-import { PALS } from './goods.js';
+import { PALS } from './shelf.js';
 
 /* ---------- bodies. Each fits a 1 by 1 by 1 box ---------- */
 function rbox(w = .95, h = .95, d = .95, r = .15) { // box with soft edges
@@ -44,9 +44,16 @@ const BODY = {
   bone: () => slab(around(64, a => { const k = Math.abs(Math.sin(a * 2)); return .36 + .2 * k ** 1.6; }).map(([x, y]) => [x * .86, y * .86])),
   donut: () => { const g = new T.TorusGeometry(.29, .195, 20, 36); g.rotateX(Math.PI / 2); g.scale(1, 2.35, 1); g.computeVertexNormals(); return g; },
   planet: () => { const r = new T.TorusGeometry(.43, .055, 10, 40); r.rotateX(Math.PI / 2); r.scale(1, .5, 1); r.rotateZ(.32); return join([new T.SphereGeometry(.37, 32, 22), r]); },
+  glass: () => rbox(.95, .95, .95, .22),
+  rune: () => { const g = join([cyl(.36, .66, .26, .34, 4), cyl(.66, .66, .42, 0, 4), cyl(.66, .5, .26, -.34, 4)]); g.rotateY(Math.PI / 4); g.deleteAttribute('normal'); g.computeVertexNormals(); return g; },
+  moon: () => new T.SphereGeometry(.485, 36, 24),
+  star: () => slab(around(80, a => .375 + .11 * Math.cos(a * 5 - Math.PI / 2))),
+  crystal: () => { const g = join([cyl(.12, .46, .4, .27, 6), cyl(.46, .48, .1, .02, 6), cyl(.48, .22, .44, -.25, 6)]); g.deleteAttribute('normal'); g.computeVertexNormals(); return g; },
+  lamp: () => join([rbox(.7, .58, .7, .1).translate(0, -.06, 0), cyl(.1, .6, .16, .31, 4).rotateY(Math.PI / 4), cyl(.58, .52, .1, -.41, 4).rotateY(Math.PI / 4), new T.TorusGeometry(.075, .028, 8, 20).translate(0, .42, 0), ...[[1, 1], [1, -1], [-1, 1], [-1, -1]].map(([x, z]) => cyl(.05, .05, .62, -.06, 8).translate(x * .35, 0, z * .35))]),
   gem: () => { const g = join([cyl(.3, .49, .3, .32, 8), cyl(.49, .49, .24, .05, 8), cyl(.49, .26, .4, -.27, 8)]); g.deleteAttribute('normal'); g.computeVertexNormals(); return g; }
 };
-const ROUGH = { clay: .92, yarn: .95, leaf: .6, paw: .55, bone: .8, record: .22, gem: .08, glaze: .24 };
+const GLOW = { lamp: .5, crystal: .16, star: .12 };
+const ROUGH = { glass: .06, rune: .85, moon: .5, star: .3, crystal: .1, lamp: .35, clay: .92, yarn: .95, leaf: .6, paw: .55, bone: .8, record: .22, gem: .08, glaze: .24 };
 
 /* ---------- face patterns, 256 by 256 ---------- */
 const lum = x => { const c = new T.Color('#' + x); return c.r * .2126 + c.g * .7152 + c.b * .0722; };
@@ -66,6 +73,12 @@ const DETAIL = { // drawn under the symbol
   bone: g => { for (const [x, y] of [[128, 40], [128, 216], [40, 128], [216, 128]]) oval(g, x, y, 7, 7); },
   donut: g => { let i = 0; for (let y = 24; y < 250; y += 34) for (let x = 18 + (y % 68 ? 16 : 0); x < 250; x += 40) { g.strokeStyle = ['#ffffffcc', '#ffe14dcc', '#7fd0ffcc', '#ff94c4cc'][i++ % 4]; line(g, 7, `M${x} ${y}l${i % 3 * 7 - 7} ${i % 2 ? 10 : 6}`); } },
   planet: g => { for (const y of [62, 104, 160, 200]) { g.globalAlpha *= .85; g.fillRect(0, y, 256, y % 3 ? 12 : 20); } },
+  glass: g => line(g, 9, 'M-10 70C60 10 120 130 266 40', 'M-10 210C90 250 130 120 266 190', 'M40 266C60 200 10 150 60 110'),
+  rune: g => line(g, 8, 'M36 36H92M36 36V92M220 36H164M220 36V92M36 220H92M36 220V164M220 220H164M220 220V164'),
+  moon: g => { for (const [x, y, q] of [[60, 70, 20], [196, 60, 14], [70, 196, 15], [200, 186, 24], [128, 36, 9], [40, 128, 10]]) oval(g, x, y, q, q * .85); },
+  star: g => { g.lineWidth = 5; g.beginPath(); g.arc(128, 128, 60, 0, 7); g.stroke(); },
+  crystal: g => line(g, 4, 'M128 0V74M0 128H74M256 128H182M128 256V182'),
+  lamp: g => line(g, 8, 'M66 60V196M190 60V196M44 60H212M44 196H212'),
   gem: g => line(g, 4, 'M0 0L90 90M256 0L166 90M0 256L90 166M256 256L166 166')
 };
 // one shape per color, so close shades and color blindness are no trouble
@@ -84,7 +97,7 @@ function skinMat(skin, pal, i, signs) {
     if (DETAIL[skin]) { g.save(); g.globalAlpha = skin === 'yarn' || skin === 'gem' ? .32 : .5; g.fillStyle = g.strokeStyle = skin === 'ball' ? (i ? '#d5323c' : '#fff8ea') : mix(hex, dark ? '#000' : '#fff', .42); if (skin === 'ball') g.globalAlpha = .9; DETAIL[skin](g); g.restore(); }
     if (signs) { g.fillStyle = g.strokeStyle = mix(hex, dark ? '#1a1030' : '#ffffff', .62); SIGN[i](g); }
   });
-  return new T.MeshStandardMaterial({ map, roughness: ROUGH[skin] ?? .4, metalness: pal.shine ? .55 : skin === 'gem' ? .1 : 0, envMapIntensity: pal.shine ? 1.5 : skin === 'gem' ? 1.6 : 1 });
+  return new T.MeshStandardMaterial({ map, roughness: ROUGH[skin] ?? .4, metalness: pal.shine ? .55 : skin === 'gem' ? .1 : 0, envMapIntensity: pal.shine ? 1.5 : ['gem', 'glass', 'crystal'].includes(skin) ? 1.6 : 1, ...(GLOW[skin] ? { emissive: '#ffffff', emissiveMap: map, emissiveIntensity: GLOW[skin] } : {}) });
 }
 const std = (o, f) => new T.MeshStandardMaterial({ roughness: .5, ...o, ...(f ? { map: sheet(f) } : {}) });
 
@@ -226,9 +239,14 @@ export class Board {
   }
   screen(i, y) { this.look3(); const p = new T.Vector3(...this.spot(i, y)).project(this.v.cam); return [(p.x + 1) / 2 * this.W, (1 - p.y) / 2 * this.H]; }
   aim(v, b) { // v is a move from logic.js, or nothing; see-through copy of the block where it would land
-    if (this.ghost) { this.root.remove(this.ghost); this.ghost.material.dispose(); this.ghost = null; } this.pad.visible = false; if (this.lift) this.lift.visible = false; if (this.shove) this.shove.visible = false; for (const m of this.marks || []) m.visible = false; this.dirty = true; this.light(v, b); if (!v || !b) return; if (v.hit) return this.mark(v.hit); if (v.move) return this.shift(v); if (v.push) return this.under(v);
+    if (this.ghost) { this.root.remove(this.ghost); this.ghost.material.dispose(); this.ghost = null; } this.pad.visible = false; if (this.lift) this.lift.visible = false; if (this.shove) this.shove.visible = false; for (const m of this.marks || []) m.visible = false; this.dirty = true; this.halo(null); this.light(v, b); if (!v || !b) return; if (v.hit) return this.mark(v.hit); if (v.move) return this.shift(v); if (v.push) return this.under(v);
     const { i, y } = v, g = this.ghost = blockMesh(b, this.look); g.material = g.material.clone(); g.material.transparent = true; g.material.opacity = .72; g.castShadow = false; g.position.set(...this.spot(i, y)); this.root.add(g);
     this.pad.position.set(g.position.x, y + .04, g.position.z); this.pad.visible = true;
+  }
+  halo(ids) { // a soft light round some blocks: the ones about to pop, or the ones a goal needs
+    if (!ids) { if (this.rim) { this.rim.visible = false; this.dirty = true; } this.unaim?.(); return; }
+    if (!this.rim) { this.rim = new T.InstancedMesh(rbox(1.09, 1.09, 1.09, .16), new T.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: .42, depthWrite: false }), 120); this.rim.frustumCulled = false; this.rim.raycast = () => { }; this.rim.renderOrder = 4; this.root.add(this.rim); }
+    const at = new T.Matrix4(); let n = 0; for (const id of ids) { const m = this.m.get(id); if (m && n < 120) this.rim.setMatrixAt(n++, at.setPosition(m.position)); } this.rim.count = n; this.rim.instanceMatrix.needsUpdate = true; this.rim.visible = n > 0; this.dirty = true;
   }
   mark(hit) { // shows what a comet will smash
     this.marks ||= [0, 1, 2].map(() => { const m = new T.Mesh(rbox(1.06, 1.06, 1.06, .12), new T.MeshBasicMaterial({ color: '#ffe14d', transparent: true, opacity: .45, depthTest: false })); m.renderOrder = 6; m.raycast = () => { }; this.root.add(m); return m; });
@@ -242,9 +260,9 @@ export class Board {
     if (!this.lift) { const m = new T.MeshBasicMaterial({ color: '#ffe14d', transparent: true, opacity: .95, depthTest: false }), g = this.lift = new T.Group(), p = new T.Mesh(rbox(1.04, .12, 1.04, .05), m), a = this.tipUp = new T.Mesh(slab([[-.3, -.34], [.34, 0], [-.3, .34], [-.12, 0]], .14, .04).rotateX(Math.PI / 2).rotateZ(Math.PI / 2), m); p.renderOrder = a.renderOrder = 6; g.add(p, a); this.root.add(g); }
     const c = this.L.cols[v.i]; this.lift.position.set(...this.spot(v.i, v.y)); this.lift.position.y = v.y + .06; this.tipUp.position.y = c.b + c.s.length - v.y + .55; this.tipUp.rotation.y = this.yaw; this.lift.visible = true;
   }
-  hint(h, b) { this.light(h, b); for (const m of this.marks || []) m.visible = false; if (this.lift) this.lift.visible = false; if (this.shove) this.shove.visible = false; if (h?.move) { this.shift(h); this.pad2.visible = false; return; } if (h?.hit) { this.mark(h.hit); this.pad2.visible = false; return; } if (h?.push) { this.under(h); this.pad2.visible = false; return; } this.pad2.visible = !!h; if (h) { this.pad2.position.set(...this.spot(h.i, h.y)); this.pad2.position.y = h.y + .1; } this.dirty = true; }
+  hint(h, b) { this.halo(null); this.light(h, b); for (const m of this.marks || []) m.visible = false; if (this.lift) this.lift.visible = false; if (this.shove) this.shove.visible = false; if (h?.move) { this.shift(h); this.pad2.visible = false; return; } if (h?.hit) { this.mark(h.hit); this.pad2.visible = false; return; } if (h?.push) { this.under(h); this.pad2.visible = false; return; } this.pad2.visible = !!h; if (h) { this.pad2.position.set(...this.spot(h.i, h.y)); this.pad2.position.y = h.y + .1; } this.dirty = true; }
 
-  go(ms, f, least = 120) { return new Promise(done => { this.tw.push({ t: 0, ms: this.calm ? Math.min(ms, least) : ms, f, done }); this.dirty = true; }); }
+  go(ms, f, least = 120) { return new Promise(done => { this.tw.push({ t: 0, ms: (this.calm ? Math.min(ms, least) : ms) / (this.rate || 1), f, done }); this.dirty = true; }); }
   sweep(snap, ms, from) { // moves every block to its place in the snapshot
     const all = [], seen = new Set();
     snap.forEach((s, i) => s && s.forEach((b, k) => {
@@ -276,6 +294,11 @@ export class Board {
       }
     }
     this.light(); this.stale = true;
+  }
+  /* a won level: the loft makes a slow turn while its blocks hop in rings, and sparks rise from the corners */
+  cheer() {
+    if (this.calm) return; const w = this.L.w, y0 = this.yaw, all = [...this.m.values()].map(m => [m, m.position.y, Math.hypot(m.position.x, m.position.z) * .07]), c = (w - 1) / 2, hex = this.look.hex; let n = 0;
+    this.go(1700, u => { const e = u < .5 ? 2 * u * u : 1 - 2 * (1 - u) ** 2; this.yaw = y0 + e * Math.PI / 2; for (const [m, y, late] of all) { let h = 0; for (const s of [0, .38]) { const v = (u - s - late * .6) / .24; if (v > 0 && v < 1) h += Math.sin(v * Math.PI) * (s ? .55 : 1); } m.position.y = u < 1 ? y + h : y; } if (u > n * .11 && n < 8) { const k = n++ % 4; this.burst({ x: k & 1 ? c : -c, y: .6, z: k & 2 ? c : -c }, hex[n % 6], 9); } });
   }
   /* one frame. Returns false when nothing is moving, so the screen can rest and save battery */
   tick(dt) {
