@@ -38,7 +38,7 @@ const hues = b => !b ? [] : b.k === 'c' ? [b.c] : b.k === 'd' ? [b.c, b.c2] : []
 const hued = b => 'cwdsi'.includes(b.k);
 
 export class Loft {
-  constructor(seed) { this.r = rng(seed); this.uid = 1; this.score = 0; this.hand = []; this.goals = []; this.left = null; this.drops = 0; this.gift = null; }
+  constructor(seed) { this.r = rng(seed); this.uid = 1; this.score = 0; this.hand = []; this.goals = []; this.left = null; this.drops = 0; this.gift = null; this.next = null; }
 
   static level(num, drops, alt = 0) { // alt: another arrangement of the same level, chosen by the tester when the first runs long
     const n = num > 300 ? 201 + (num - 301) % 100 : num, p = plan(n), L = new Loft(n * 977 + 5 + alt * 100003), r = L.r, w = p.w;
@@ -66,18 +66,20 @@ export class Loft {
     const e = rng(n * 41 + 3); if (n === 15 || n === 16 || n > 16 && e() < .4) { const plain = L.cols.flatMap(c => c ? c.s.filter(b => b.k === 'c') : []); for (let k = 4 + Math.floor(p.hard * 5); k > 0 && plain.length; k--) { const b = plain.splice(Math.floor(e() * plain.length), 1)[0]; b.k = 'd'; b.c2 = (b.c + 1 + Math.floor(e() * (p.colors - 1))) % p.colors; } L.calm(); }
     L.left = drops ?? 999; L.start = L.left;
     for (let i = 0; i < 3; i++) L.hand[i] = L.deal();
-    const first = { 4: 's', 7: 'i', 11: 'm' }[num]; if (first) L.hand = [L.make(first, L.hand[0].c), ...L.hand.slice(1).map(b => L.make('c', b.c))]; // a new block is in hand on the level that introduces it
+    L.next = L.deal();
+    const first = { 4: 's', 7: 'i', 11: 'm' }[num]; if (first) L.next.k = 'c'; if (first) L.hand = [L.make(first, L.hand[0].c), ...L.hand.slice(1).map(b => L.make('c', b.c))]; // a new block is in hand on the level that introduces it
     return L;
   }
 
   mirror(turn) { // the same loft seen in a mirror with its colors moved round: how today's loft differs from the level it comes from
     const w = this.w, f = b => { if (b && hued(b)) { b.c = (b.c + turn) % this.colors; if (b.k === 'd') b.c2 = (b.c2 + turn) % this.colors; } }; this.cols = this.cols.map((_, i) => this.cols[(i % w) * w + Math.floor(i / w)]);
-    for (const c of this.cols) if (c) c.s.forEach(f); this.hand.forEach(f); for (const g of this.goals) if (g.k === 'c') g.c = (g.c + turn) % this.colors;
+    for (const c of this.cols) if (c) c.s.forEach(f); this.hand.forEach(f); f(this.next); for (const g of this.goals) if (g.k === 'c') g.c = (g.c + turn) % this.colors;
   }
   static endless(seed) {
     const L = new Loft(seed); L.w = 8; L.colors = 4; L.endless = true; L.sp = ['s', 'i', 'm']; L.cols = Array.from({ length: 64 }, () => ({ b: 0, s: [] }));
     L.cols.forEach((c, i) => { if (L.r() < .7) L.seat(i); }); L.calm();
     for (let i = 0; i < 3; i++) L.hand[i] = L.deal();
+    L.next = L.deal();
     return L;
   }
 
@@ -124,11 +126,16 @@ export class Loft {
     const [i, y] = p[p.length - 1]; return { lane, p, i, y, push };
   }
   at2(i, y) { return this.cols[i] ? this.at(i, y) : undefined; }
+  // with two sides, blocks come in only over the two front edges, which meet at the corner nearest the player
+  front() { // sets a fresh level up for two sides: fewer ways in, so the goals ask for a little less
+    this.sides = 2; for (const g of this.goals) g.n = Math.max(1, Math.ceil(g.n * (g.k === 'c' ? .68 : .75))); return this;
+  }
+  gate(lane) { return this.sides !== 2 || Math.floor(lane / this.w) % 2 === 1; }
   ways(b) { // every move open to a block, in either style. Dropped from above, a spring goes under the top cube and a comet drills down
     if (!this.slide && b?.k === 'm') return this.cols.map((c, i) => { if (!c) return null; const hit = []; for (let k = c.s.length - 1; k >= 0 && hit.length < 3; k--) if (c.s[k].k !== 'b') hit.push([i, c.b + k]); return hit.length ? { lane: -1, i, y: hit[hit.length - 1][1], push: false, hit } : null; }).filter(Boolean);
     if (!this.slide && b?.k === 's') return this.cols.map((c, i) => this.can(i) ? { lane: -1, i, y: c.b + Math.max(0, c.s.length - 1), push: c.s.length > 0 } : null).filter(Boolean);
     if (!this.slide) return this.cols.map((c, i) => this.can(i) ? { lane: -1, i, y: c.b + c.s.length, push: false } : null).filter(Boolean);
-    const o = []; for (let n = 0; n < this.w * 4; n++) { const v = this.way(n, b); if (v) o.push(v); } return o;
+    const o = []; for (let n = 0; n < this.w * 4; n++) { if (!this.gate(n)) continue; const v = this.way(n, b); if (v) o.push(v); } return o;
   }
   wayTo(i, y, b) { const o = this.ways(b).filter(v => v.i === i || v.hit?.some(q => q[0] === i)); return o.find(v => v.y === y) || o.find(v => !v.push) || o[0] || null; } // the move that ends at a column, at the touched height if there is one
   stuck() { return !this.hand.some(b => b && this.ways(b).length); }
@@ -136,7 +143,7 @@ export class Loft {
   over() { return !this.won() && (this.stuck() || this.left === 0); }
 
   deal() { // now and then a special block, but never two in hand at once
-    const b = this.plainDeal(); if (b.k === 'c' && this.sp?.length && !this.hand.some(q => q && 'sim'.includes(q.k)) && this.r() < .13) b.k = this.sp[Math.floor(this.r() * this.sp.length)]; return b;
+    const b = this.plainDeal(); if (b.k === 'c' && this.sp?.length && ![...this.hand, this.next].some(q => q && 'sim'.includes(q.k)) && this.r() < .13) b.k = this.sp[Math.floor(this.r() * this.sp.length)]; return b;
   }
   plainDeal() {
     if (this.gift) { const k = this.gift; this.gift = null; return this.make(k); }
@@ -163,7 +170,9 @@ export class Loft {
     if (total >= 8) this.gift = 'r'; else if (total >= 5) this.gift = 'x';
     // pushing makes matches easier, so endless speeds up sooner in the slide style
     if (this.endless) { this.colors = this.drops > 70 ? 6 : this.drops > 25 ? 5 : 4; const d = this.drops, every = this.slide ? (d < 30 ? 4 : d < 80 ? 3 : d < 190 ? 2 : 1) : d < 60 ? 4 : d < 140 ? 3 : 2; if (d % every === 0) this.rain(steps); }
-    this.hand[h] = this.deal();
+    // an earned popper or rainbow comes straight to hand. Otherwise the block shown as next does
+    if (this.gift || !this.next) this.hand[h] = this.deal(); else { this.hand[h] = this.next; this.next = null; }
+    if (!this.next) this.next = this.deal();
   }
   comet(h, b, v) {
     this.hand[h] = null; this.drops++; if (this.left !== null && !this.endless) this.left--; const steps = [{ t: 'comet', b: { ...b }, lane: v.lane, y: v.y, i: v.i, hit: v.hit }], gone = [], hits = []; let n = 0;
@@ -210,9 +219,14 @@ export class Loft {
   hammer(i, y) { const c = this.cols[i], b = this.at(i, y); if (!b || b.k === 'b') return null; const steps = []; c.s.splice(y - c.b, 1); if (b.k === 'p') this.credit('p'); for (const u of hues(b)) this.credit('c', u); steps.push({ t: 'pop', gone: [b.id], hits: [], pts: 0, chain: 0, at: [i, y] }); this.ring(steps); this.settle(steps); return steps; }
   redeal() { this.gift = null; const keep = this.hand; this.hand = keep.map(b => b.k === 'c' ? this.deal() : b); }
 
+  /* what a move would do, without doing it: blocks popped, the longest chain, which blocks go, and whether it wins */
+  outcome(h, v) {
+    const q = this.copy(), steps = q.drop(h, v.i, v.lane), end = steps ? steps.findIndex(s => s.t === 'rain') : 0, pops = (steps || []).slice(0, end < 0 ? undefined : end).filter(s => s.t === 'pop');
+    return { n: pops.reduce((a, s) => a + s.gone.length, 0), chain: pops.length ? Math.max(...pops.map(s => s.chain)) : 0, ids: pops.flatMap(s => s.gone), win: q.won() };
+  }
   save() { const { r, ...o } = this; return JSON.parse(JSON.stringify({ ...o, seed: Math.floor(r() * 1e9) })); }
   static load(o) { const { seed, ...d } = JSON.parse(JSON.stringify(o)); return Object.assign(new Loft(seed), d); }
-  copy() { const { r, cols, hand, goals, ...o } = this, L = Object.assign(new Loft(1 + this.uid * 7919 + this.drops), o); L.film = false; L.cols = cols.map(c => c && { b: c.b, s: c.s.map(b => ({ ...b })) }); L.hand = hand.map(b => b && { ...b }); L.goals = goals.map(g => ({ ...g })); return L; }
+  copy() { const { r, cols, hand, goals, ...o } = this, L = Object.assign(new Loft(1 + this.uid * 7919 + this.drops), o); L.film = false; L.cols = cols.map(c => c && { b: c.b, s: c.s.map(b => ({ ...b })) }); L.hand = hand.map(b => b && { ...b }); L.next = this.next && { ...this.next }; L.goals = goals.map(g => ({ ...g })); return L; }
 
   /* a careful but short-sighted player: tries every drop and keeps the best one */
   best() {
