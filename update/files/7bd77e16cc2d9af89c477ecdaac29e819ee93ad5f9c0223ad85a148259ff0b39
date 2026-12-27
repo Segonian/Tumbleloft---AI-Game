@@ -1,19 +1,19 @@
 /* Tumbleloft: screens, controls, shop and saving */
 import { Loft, stars, rng } from './logic.js';
-import { DROPS, ALT, SLIDE_DROPS, SLIDE_ALT } from './levels.js';
+import { DROPS, ALT, SLIDE_DROPS, SLIDE_ALT, TWO_DROPS, TWO_ALT } from './levels.js';
 import { View, Board, lookOf, picture } from './blocks.js';
 import { THEMES, art, SOUNDS, CELS, SKINS, PALS, SETS, icon } from './shelf.js';
 import * as cheer from './cheer.js';
 import { Backdrop } from './backdrop.js';
 import * as snd from './sound.js';
 
-export const VERSION = '2.0.0'; // release.py checks that this matches the release
-const NEWS = 'See what will pop before you play, see your next block, and more.'; // one short line, shown once on the menu after an update
+export const VERSION = '2.1.1'; // release.py checks that this matches the release
+const NEWS = 'The turn buttons moved off the board, so nothing covers the grid.'; // one short line, shown once on the menu after an update
 const $ = i => document.getElementById(i), KEY = 'tumbleloft', app = window.TL; // TL is there only in the Android app
 const CATS = { bg: THEMES, skin: SKINS, snd: SOUNDS, pal: PALS, cel: CELS }, PRICE = { hint: 5, undo: 10, hammer: 15, swap: 5 };
 
 /* ---- saved progress ---- */
-const blank = () => ({ v: 1, best: {}, runs: {}, coins: 20, own: [], bg: 'void', dark: 1, skin: 'glaze', snd: 's-keys', pal: 'p-rainbow', cel: 'v-comets', look: 2, high: 0, told: {}, sound: true, vol: 1, signs: true, calm: false, slide: true, hints: 'auto', skill: {}, lost: 0, preview: true, careful: false, speed: 1, lefty: false, fails: {}, top: {}, pts: 0, rank: 1, day: '', rec: { pop: 0, bell: 0, parcel: 0, chain: 0, days: 0 } });
+const blank = () => ({ v: 1, best: {}, runs: {}, coins: 20, own: [], bg: 'void', dark: 1, skin: 'glaze', snd: 's-keys', pal: 'p-rainbow', cel: 'v-comets', look: 2, high: 0, told: {}, sound: true, vol: 1, signs: true, calm: false, slide: true, sides: 2, hints: 'auto', skill: {}, lost: 0, preview: true, careful: false, speed: 1, lefty: false, fails: {}, top: {}, pts: 0, rank: 1, day: '', rec: { pop: 0, bell: 0, parcel: 0, chain: 0, days: 0 } });
 let G = blank(); try { const d = JSON.parse(localStorage.getItem(KEY)); if (d && d.v === 1) { if (!d.dark) { d.dark = 1; if (d.bg === 'sky') d.bg = 'void'; } if (!d.look) { d.look = 2; if (d.cel === 'w-confetti') d.cel = 'v-comets'; } G = { ...G, ...d, rec: { ...G.rec, ...d.rec } }; if (!('pts' in d)) { G.pts = Object.keys(G.best).length * 400; for (let k = 2; G.pts >= 1000 * (k - 1) + 250 * (k - 1) * (k - 2); k++) G.rank = k; } } } catch { }
 for (const k of ['skill', 'fails', 'top']) if (!G[k] || typeof G[k] !== 'object') G[k] = {};
 for (const k of ['coins', 'pts', 'high']) if (!Number.isFinite(G[k])) G[k] = 0;
@@ -68,7 +68,7 @@ function home() {
 $('play').onclick = () => start(next()); $('endless').onclick = () => start('e'); $('daily').onclick = () => start('t');
 
 /* ---- playing ---- */
-const TIPS = { first: 'Tap a column to drop your block. Three touching in one color pop.', slide: 'Tap an arrow to slide your block in. Three touching in one color pop.', push: 'If the edge is taken, your block pushes the row back. With no room to push, it squeezes in underneath.', s: 'A spring block! It shoves under the first cube it runs into and lifts the stack.', i: 'An ink pot! It turns every block it touches into its own color.', m: 'A comet! It smashes the first three blocks in its way.', d: 'An eclipse block has two colors. It pops with either one.', turn: 'Drag the loft to see around it, or use the turn buttons.', p: 'Pop blocks beside a parcel to open it.', b: 'Bells ring when they reach the floor. Clear the blocks under them.', w: 'Pop beside a wrapped block to free it.', x: 'A popper! It clears the color blocks all around it.', r: 'A rainbow! It pops every color it touches.', e: 'Keep the loft from filling up. New blocks keep arriving, faster and faster.' };
+const TIPS = { first: 'Tap a column to drop your block. Three touching in one color pop.', slide: 'Tap an arrow to slide your block in. Three touching in one color pop.', two: 'Blocks come in over the two front sides only. Plan around what you can reach.', push: 'If the edge is taken, your block pushes the row back. With no room to push, it squeezes in underneath.', s: 'A spring block! It shoves under the first cube it runs into and lifts the stack.', i: 'An ink pot! It turns every block it touches into its own color.', m: 'A comet! It smashes the first three blocks in its way.', d: 'An eclipse block has two colors. It pops with either one.', turn: 'Drag the loft to see around it, or use the turn buttons.', p: 'Pop blocks beside a parcel to open it.', b: 'Bells ring when they reach the floor. Clear the blocks under them.', w: 'Pop beside a wrapped block to free it.', x: 'A popper! It clears the color blocks all around it.', r: 'A rainbow! It pops every color it touches.', e: 'Keep the loft from filling up. New blocks keep arriving, faster and faster.' };
 let sayT; function say(t, ms = 3200) { $('say').textContent = t; $('say').classList.add('on'); clearTimeout(sayT); sayT = setTimeout(() => $('say').classList.remove('on'), ms); }
 const DROPTIPS = { s: 'A spring block! It slips under the top block of a column and lifts it.', m: 'A comet! It smashes the top three blocks of a column.' };
 const tip = k => { if (KINDS[k] && G.hints !== 'off') return false; if (G.told[k]) return false; G.told[k] = 1; say(!L.slide && DROPTIPS[k] || TIPS[k], 6500); return true; };
@@ -76,12 +76,12 @@ function start(n, fresh) {
   if (busy) return; const day = n === 't', key = today(), id = day ? 't' + key : String(n); let base = n > 300 ? 201 + (n - 301) % 100 : n, turn = 0;
   if (day) { let h = 7; for (const c of key) h = (h * 31 + c.charCodeAt(0)) >>> 0; base = 25 + h % 90; turn = 1 + h % 3; for (const k in G.runs) if (k[0] === 't' && k !== id) delete G.runs[k]; }
   let old = null; if (!fresh && G.runs[id]) try { old = Loft.load(G.runs[id]); old.ways(old.hand[0]); old.won(); } catch { old = null; delete G.runs[id]; }
-  if (old) L = old; else { const seed = 1 + Math.floor(Math.random() * 1e9); if (n === 'e') L = Loft.endless(seed); else { L = Loft.level(day ? base : n, (G.slide ? SLIDE_DROPS : DROPS)[base - 1], (G.slide ? SLIDE_ALT : ALT)[base - 1]); if (day) { L.mirror(turn); L.daily = key; } L.r = rng(seed); L.n = n; } L.slide = G.slide; }
-  $('news').hidden = true; L.slide = G.slide; // a level already begun follows the chosen play style too
+  if (old) L = old; else { const seed = 1 + Math.floor(Math.random() * 1e9); if (n === 'e') L = Loft.endless(seed); else { const [most, alt] = !G.slide ? [DROPS, ALT] : G.sides === 2 ? [TWO_DROPS, TWO_ALT] : [SLIDE_DROPS, SLIDE_ALT]; L = Loft.level(day ? base : n, most[base - 1], alt[base - 1]); if (G.slide && G.sides === 2) L.front(); if (day) { L.mirror(turn); L.daily = key; } L.r = rng(seed); L.n = n; } L.slide = G.slide; }
+  $('news').hidden = true; L.sides = G.sides; L.slide = G.slide; // a level already begun follows the chosen play style too
   L.used ||= {}; const lent = !old && !L.endless ? Math.min(9, 3 * Math.floor((G.fails[n] || 0) / 3)) : 0; if (lent) { L.left += lent; L.start += lent; }
   L.film = true; L.id = id; armed = null; rest(); past = []; queued = null; hinted = false; sel = Math.max(0, L.hand.findIndex(Boolean)); tool = null; playing = true; $('home').hidden = true; $('hud').hidden = false; $('say').classList.remove('on');
   $('lvt').textContent = L.endless ? 'endless score' : day ? "today's score" : `level ${n}, score`; calmAgain(); $('left').hidden = L.endless; board.yaw = Math.PI / 4; level(); hud(); board.show(L); measure();
-  if (L.slide && tip('slide')) ; else if (['s', 'i', 'm'].some(k => L.hand.some(b => b?.k === k) && tip(k))) ; else if (L.slide && tip('push')) ; else if (L.endless) tip('e'); else if (!(!L.slide && tip('first')) && !(n !== 1 && tip('turn'))) for (const k of ['p', 'b', 'w', 'd']) if (L.cols.some(c => c && c.s.some(b => b.k === k)) && tip(k)) break;
+  if (L.slide && tip('slide')) ; else if (['s', 'i', 'm'].some(k => L.hand.some(b => b?.k === k) && tip(k))) ; else if (L.slide && L.sides === 2 && tip('two')) ; else if (L.slide && tip('push')) ; else if (L.endless) tip('e'); else if (!(!L.slide && tip('first')) && !(n !== 1 && tip('turn'))) for (const k of ['p', 'b', 'w', 'd']) if (L.cols.some(c => c && c.s.some(b => b.k === k)) && tip(k)) break;
   if (lent) say(`This one is tricky. Here are ${lent} extra blocks to help.`, 6000);
   if (L.over()) finish();
 }
@@ -118,8 +118,9 @@ function learn(before, steps) {
 $('barx').onclick = () => { G.hints = 'off'; save(); bar(); say('Block hints are off. The ? button still explains every block.', 4500); };
 $('guide').onclick = $('o-guide').onclick = () => { $('glist').innerHTML = Object.keys(KINDS).map(k => `<li><img alt="" src="${sample(k)}"><div><b>${KINDS[k][0]}</b>${about(k, true)}</div></li>`).join(''); $('guided').showModal(); $('guided').scrollTop = 0; };
 
-function level() { board.zoom = 1; board.panX = board.panY = 0; board.pitch = .8; board.dirty = true; $('see').hidden = true; }
-const moved = () => { $('see').hidden = Math.abs(board.zoom - 1) < .04 && Math.hypot(board.panX, board.panY) < 12; };
+function level() { board.aimYaw = null; board.spun = 0; board.yaw = Math.PI / 4; board.zoom = 1; board.panX = board.panY = 0; board.pitch = .8; board.dirty = true; $('see').hidden = true; }
+const moved = () => { if (playing) $('see').hidden = Math.abs(board.zoom - 1) < .04 && Math.hypot(board.panX, board.panY) < 12 && Math.cos(board.yaw - Math.PI / 4) > .64; };
+board.turned = moved;
 $('see').onclick = level;
 function hud(goals = L.goals) { bar();
   $('score').textContent = num(L.score); leftNow(); $('left').classList.toggle('low', !L.endless && L.left <= 3); $('goals').hidden = L.endless;
@@ -320,11 +321,11 @@ function celebrate(id, stage, colors = lookNow().hex) {
 
 /* ---- settings ---- */
 const VOL = [[.45, 'Quiet'], [1, 'Normal'], [1.8, 'Loud']], yes = b => b ? 'On' : 'Off';
-function settings() { $('o-sound').textContent = yes(G.sound); $('o-vol').textContent = (VOL.find(v => v[0] === G.vol) || VOL[1])[1]; $('o-signs').textContent = yes(G.signs); $('o-calm').textContent = yes(G.calm); $('o-hints').textContent = { auto: 'When needed', on: 'Always', off: 'Off' }[G.hints] || 'When needed'; $('o-pre').textContent = yes(G.preview); $('o-care').textContent = yes(G.careful); $('o-left').textContent = G.lefty ? 'Left' : 'Right'; $('o-speed').textContent = (PACE.find(v => v[0] === G.speed) || PACE[1])[1]; $('o-style').textContent = G.slide ? 'Slide in' : 'Drop in'; }
+function settings() { $('o-sound').textContent = yes(G.sound); $('o-vol').textContent = (VOL.find(v => v[0] === G.vol) || VOL[1])[1]; $('o-signs').textContent = yes(G.signs); $('o-calm').textContent = yes(G.calm); $('o-hints').textContent = { auto: 'When needed', on: 'Always', off: 'Off' }[G.hints] || 'When needed'; $('o-pre').textContent = yes(G.preview); $('o-care').textContent = yes(G.careful); $('o-left').textContent = G.lefty ? 'Left' : 'Right'; $('o-speed').textContent = (PACE.find(v => v[0] === G.speed) || PACE[1])[1]; $('o-style').textContent = !G.slide ? 'Drop in' : G.sides === 2 ? 'Two sides' : 'Four sides'; }
 $('opts').onclick = () => { settings(); if (app) { $('link').value = app.link(); $('lmsg').textContent = !$('newver').hidden ? 'An update is ready on the main menu.' : $('link').value ? '' : 'No link yet. The game works fine without one.'; } $('setd').showModal(); $('setd').scrollTop = 0; };
 const PACE = [[.7, 'Relaxed'], [1, 'Normal'], [1.7, 'Fast']];
 const flip = f => () => { f(); save(); dress(); settings(); snd.tap('down'); };
-$('o-sound').onclick = flip(() => G.sound = !G.sound); $('o-vol').onclick = flip(() => G.vol = VOL[(VOL.findIndex(v => v[0] === G.vol) + 1) % 3][0]); $('o-pre').onclick = flip(() => G.preview = !G.preview); $('o-care').onclick = flip(() => G.careful = !G.careful); $('o-left').onclick = flip(() => G.lefty = !G.lefty); $('o-speed').onclick = flip(() => G.speed = PACE[(PACE.findIndex(v => v[0] === G.speed) + 1) % 3][0]); $('o-style').onclick = flip(() => G.slide = !G.slide); $('o-hints').onclick = flip(() => { G.hints = { auto: 'on', on: 'off', off: 'auto' }[G.hints] || 'auto'; if (G.hints === 'auto') G.skill = {}; }); $('o-signs').onclick = flip(() => G.signs = !G.signs); $('o-calm').onclick = flip(() => G.calm = !G.calm);
+$('o-sound').onclick = flip(() => G.sound = !G.sound); $('o-vol').onclick = flip(() => G.vol = VOL[(VOL.findIndex(v => v[0] === G.vol) + 1) % 3][0]); $('o-pre').onclick = flip(() => G.preview = !G.preview); $('o-care').onclick = flip(() => G.careful = !G.careful); $('o-left').onclick = flip(() => G.lefty = !G.lefty); $('o-speed').onclick = flip(() => G.speed = PACE[(PACE.findIndex(v => v[0] === G.speed) + 1) % 3][0]); $('o-style').onclick = flip(() => { if (!G.slide) { G.slide = true; G.sides = 2; } else if (G.sides === 2) G.sides = 4; else G.slide = false; }); $('o-hints').onclick = flip(() => { G.hints = { auto: 'on', on: 'off', off: 'auto' }[G.hints] || 'auto'; if (G.hints === 'auto') G.skill = {}; }); $('o-signs').onclick = flip(() => G.signs = !G.signs); $('o-calm').onclick = flip(() => G.calm = !G.calm);
 
 /* ---- updates, in the Android app only. The app downloads and checks them; this is just the buttons ---- */
 if (app) {
