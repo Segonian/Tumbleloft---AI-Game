@@ -1,19 +1,20 @@
 /* Tumbleloft: screens, controls, shop and saving */
 import { Loft, stars, rng } from './logic.js';
-import { DROPS, ALT, SLIDE_DROPS, SLIDE_ALT, TWO_DROPS, TWO_ALT } from './levels.js';
-import { View, Board, lookOf, picture } from './blocks.js';
+import { DROPS, ALT, SLIDE_DROPS, SLIDE_ALT, TWO_DROPS, TWO_ALT, FEST_DROPS } from './levels.js';
+import { View, Board, lookOf, picture, ribbonColor } from './blocks.js';
 import { THEMES, art, SOUNDS, CELS, SKINS, PALS, SETS, icon } from './shelf.js';
 import * as cheer from './cheer.js';
+import * as fest from './events.js';
 import { Backdrop } from './backdrop.js';
 import * as snd from './sound.js';
 
-export const VERSION = '2.1.0'; // release.py checks that this matches the release
-const NEWS = 'Blocks now slide in from the two front sides. Settings can bring back all four.'; // one short line, shown once on the menu after an update
+export const VERSION = '2.2.0'; // release.py checks that this matches the release
+const NEWS = 'Holidays have come to the loft, each with ribbons to collect and its own shop shelf.'; // one short line, shown once on the menu after an update
 const $ = i => document.getElementById(i), KEY = 'tumbleloft', app = window.TL; // TL is there only in the Android app
 const CATS = { bg: THEMES, skin: SKINS, snd: SOUNDS, pal: PALS, cel: CELS }, PRICE = { hint: 5, undo: 10, hammer: 15, swap: 5 };
 
 /* ---- saved progress ---- */
-const blank = () => ({ v: 1, best: {}, runs: {}, coins: 20, own: [], bg: 'void', dark: 1, skin: 'glaze', snd: 's-keys', pal: 'p-rainbow', cel: 'v-comets', look: 2, high: 0, told: {}, sound: true, vol: 1, signs: true, calm: false, slide: true, sides: 2, hints: 'auto', skill: {}, lost: 0, preview: true, careful: false, speed: 1, lefty: false, fails: {}, top: {}, pts: 0, rank: 1, day: '', rec: { pop: 0, bell: 0, parcel: 0, chain: 0, days: 0 } });
+const blank = () => ({ v: 1, best: {}, runs: {}, coins: 20, own: [], bg: 'void', dark: 1, skin: 'glaze', snd: 's-keys', pal: 'p-rainbow', cel: 'v-comets', look: 2, high: 0, told: {}, sound: true, vol: 1, signs: true, calm: false, slide: true, sides: 2, hints: 'auto', skill: {}, lost: 0, preview: true, careful: false, speed: 1, lefty: false, festive: true, fest: null, treats: 0, fails: {}, top: {}, pts: 0, rank: 1, day: '', rec: { pop: 0, bell: 0, parcel: 0, chain: 0, days: 0 } });
 let G = blank(); try { const d = JSON.parse(localStorage.getItem(KEY)); if (d && d.v === 1) { if (!d.dark) { d.dark = 1; if (d.bg === 'sky') d.bg = 'void'; } if (!d.look) { d.look = 2; if (d.cel === 'w-confetti') d.cel = 'v-comets'; } G = { ...G, ...d, rec: { ...G.rec, ...d.rec } }; if (!('pts' in d)) { G.pts = Object.keys(G.best).length * 400; for (let k = 2; G.pts >= 1000 * (k - 1) + 250 * (k - 1) * (k - 2); k++) G.rank = k; } } } catch { }
 for (const k of ['skill', 'fails', 'top']) if (!G[k] || typeof G[k] !== 'object') G[k] = {};
 for (const k of ['coins', 'pts', 'high']) if (!Number.isFinite(G[k])) G[k] = 0;
@@ -26,6 +27,22 @@ const done = () => Object.keys(G.best).length, canPlay = n => n <= done() + 3 ||
 const needFor = k => 1000 * (k - 1) + 250 * (k - 1) * (k - 2), rankOf = p => { let k = 1; while (p >= needFor(k + 1)) k++; return k; }, rankPay = k => 20 + k * 5;
 function earnPoints(n) { G.pts += n; let pay = 0; while (rankOf(G.pts) > G.rank) { G.rank++; pay += rankPay(G.rank); } G.coins += pay; return pay ? ` You reached rank ${G.rank}, for ${pay} more coins.` : ''; }
 const today = (d = new Date()) => `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, '0')}-${String(d.getDate()).padStart(2, '0')}`, DAYPAY = 60;
+/* ---- holidays. ev() is the one that is on. G.fest holds this holiday's money, challenge counts, challenges paid, days played and round ---- */
+let evAt = 0, evHit = null; const ev = () => { const t = Math.floor(fest.clock() / 1000); if (t !== evAt) { evAt = t; evHit = fest.onNow(); } return evHit; };
+/* ribbons are a pale shade of the holiday's color, so they show on every block */
+const pale = c => '#' + [1, 3, 5].map(i => Math.round(255 - (255 - parseInt(c.slice(i, i + 2), 16)) * .38).toString(16).padStart(2, '0')).join('');
+let coinPic = {}; const evPic = e => coinPic[e.id] ||= (() => { const c = document.createElement('canvas'); c.width = c.height = 72; fest.motif(c.getContext('2d'), e.kind, 36, 36, 32, e.col[0]); return c.toDataURL(); })();
+const evStyle = () => ev() && G.festive;
+function purse() { // this holiday's record, started fresh when a new one begins. Leftover money from the last one becomes coins
+  const n = ev(); if (!n) return null; if (G.fest?.tag !== n.tag) { cashIn(); G.fest = { tag: n.tag, n: 0, did: {}, paid: [], days: [], round: 0 }; save(); } return G.fest;
+}
+let cashed = '';
+function cashIn() { const f = G.fest; if (!f) return; const e = fest.EVENTS.find(e => f.tag.startsWith(e.id)); if (f.n > 0) { G.coins += f.n * 2; cashed = `${e?.name || 'The holiday'} is over. Your last ${many(f.n, e?.one || 'ribbon', e?.many || 'ribbons')} became ${f.n * 2} coins.`; } G.fest = null; for (const k in G.runs) if (k[0] === 'f') delete G.runs[k]; }
+function settle() { const n = ev(); if (G.fest && G.fest.tag !== n?.tag) { cashIn(); save(); } if (n) purse(); }
+/* counts toward the challenges. Each pays once, the moment it is met */
+function did(what, by, most) {
+  const f = purse(); if (!f) return; f.did[what] = most ? Math.max(f.did[what] || 0, by) : (f.did[what] || 0) + by; for (const [k, need, pay, text] of fest.TASKS) if (k === what && f.did[k] >= need && !f.paid.includes(k)) { f.paid.push(k); f.n += pay; snd.key('coin'); say(`Challenge done! ${text(need)}. That is ${many(pay, ev().e.one, ev().e.many)}.`, 5000); }
+}
 const next = () => { let n = 1; while (G.best[n]) n++; return n; };
 const pip = n => `<span class="st" aria-label="${n} of 3 stars">${[1, 2, 3].map(i => i <= n ? '★' : '<u>★</u>').join('')}</span>`;
 const medals = n => `<span class="st" role="img" aria-label="${n} of 3 stars">${[1, 2, 3].map(i => i <= n ? `<b style="--k:${i}">★</b>` : `<u style="--k:${i}">★</u>`).join('')}</span>`;
@@ -42,14 +59,14 @@ const wallpaper = (el, t, fade, size) => { const dark = !!t.ink; el.style.backgr
 
 let L = null, sel = 0, busy = false, past = [], tool = null, playing = false, queued = null, hinted = false, hurry = null, armed = null;
 function dress() {
-  const t = item('bg', G.bg); VARS.forEach((v, i) => document.documentElement.style.setProperty(v, t.c[i])); wallpaper(document.body, t, .55, '260px'); $('void').hidden = !t.ink; if (t.ink) space.wear(t);
+  const t = item('bg', G.bg); VARS.forEach((v, i) => document.documentElement.style.setProperty(v, t.c[i])); wallpaper(document.body, t, .55, '260px'); $('void').hidden = !t.ink; const n = ev(); if (n) ribbonColor(pale(n.e.col[0])); if (t.ink) space.wear(evStyle() && t.id === 'void' ? n.e.sky ||= { ...t, id: 'v-' + n.e.id, ink: n.e.ink, base: n.e.base } : t);
   Object.assign(snd.set, { on: G.sound, vol: G.vol, pack: G.snd }); board.calm = still(); board.rate = G.speed; document.documentElement.classList.toggle('lefty', G.lefty); document.documentElement.classList.toggle('calm', G.calm); board.dress(lookNow(), t);
 }
 function measure() { const r = $(playing ? 'stage' : 'art').getBoundingClientRect(), p = playing ? 46 : 0; board.frame(innerWidth, innerHeight, { x: r.x, y: r.y + p, w: Math.max(60, r.width), h: Math.max(60, r.height - p) }); }
 
 let last = 0, slow = 0, seen = 0;
 function loop(t) {
-  requestAnimationFrame(loop); const dt = Math.min(50, t - last || 16), gap = t - last; last = t; if (document.hidden) return; if (!$('void').hidden) space.tick(t, still());
+  requestAnimationFrame(loop); const dt = Math.min(50, t - last || 16), gap = t - last; last = t; if (document.hidden) return; if (!$('void').hidden) space.tick(t, still()); deck(t);
   const cover = document.querySelector('dialog[open]');
   if (!playing && !cover && !still()) { board.yaw += dt * .00022; board.dirty = true; }
   const drew = board.tick(dt); if (demo && $('store').open) { if (!still()) { demo.yaw += dt * .00025; demo.dirty = true; } demo.tick(dt); }
@@ -61,27 +78,52 @@ function loop(t) {
 const word = 'Tumbleloft'; $('title').innerHTML = [...word].map((c, i) => `<span aria-hidden="true" style="--i:${i}">${c}</span>`).join('');
 let pile; function scenery() { if (!pile) { pile = new Loft(11); pile.w = 5; pile.colors = 5; pile.cols = Array.from({ length: 25 }, () => ({ b: 0, s: [] })); pile.cols.forEach((c, i) => { while (c.s.length < 1 + (i * 7 % 4)) pile.seat(i); }); pile.calm(); pile.cols[14].s.push(pile.make('b')); } return pile; }
 function home() {
+  settle();
   playing = false; tool = null; armed = null; clearTimeout(restT); board.halo(null); $('hud').hidden = true; $('home').hidden = false; $('hcoins').textContent = num(G.coins); $('hstars').textContent = num(Object.values(G.best).reduce((a, b) => a + b, 0));
-  const n = next(); $('play').textContent = `${G.runs[n] ? 'Continue' : 'Play'} level ${n}`; $('endless').textContent = G.runs.e ? 'Continue endless' : 'Endless'; $('hrank').textContent = G.rank; $('daily').innerHTML = `Today's loft<small>${G.day === today() ? 'Done for today' : G.runs['t' + today()] ? 'Started' : DAYPAY + ' coins'}</small>`;
-  $('kept').textContent = (kept ? 'Saved on this device' : 'Progress cannot be saved here') + '. Version ' + VERSION; board.zoom = 1; board.panX = board.panY = 0; board.pitch = .5; board.show(scenery()); measure();
+  const n = next(); if (!$('news').hidden && !$('news').textContent) $('news').hidden = true; $('play').textContent = `${G.runs[n] ? 'Continue' : 'Play'} level ${n}`; $('endless').textContent = G.runs.e ? 'Continue endless' : 'Endless'; $('hrank').textContent = G.rank; $('daily').innerHTML = `Today's loft<small>${G.day === today() ? 'Done for today' : G.runs['t' + today()] ? 'Started' : DAYPAY + ' coins'}</small>`;
+  $('kept').textContent = (kept ? 'Saved on this device' : 'Progress cannot be saved here') + '. Version ' + VERSION; board.zoom = 1; board.panX = board.panY = 0; board.pitch = .5; festive(); board.show(scenery()); measure();
 }
+/* the menu in a holiday: a button of its own, and lights and shapes drifting behind the loft */
+function festive() {
+  const n = ev(), f = purse(); if (cashed) { $('news').textContent = cashed; $('news').hidden = false; cashed = ''; }
+  $('party').hidden = !n; $('deck').hidden = !evStyle() || playing; $('shop').innerHTML = 'Shop' + (n ? `<small>${n.e.name} shelf</small>` : ''); if (!n) return;
+  $('party').style.setProperty('--ev', n.e.col[0]); $('party').innerHTML = `<canvas width="80" height="80"></canvas><span>${n.e.name}<small>${f.days.includes(today()) ? `${many(f.n, n.e.one, n.e.many)} to spend` : "Today's gift is waiting"}, ${fest.timeLeft(n)} left</small></span><canvas width="80" height="80"></canvas>`;
+  $('party').querySelectorAll('canvas').forEach((c, i) => fest.motif(c.getContext('2d'), n.e.kind, 40, 40, 34, n.e.col[i], i ? .25 : -.25)); deckAt = -1e9;
+}
+let deckAt = 0;
+function deck(t) { // about 20 pictures a second, or one still if movement is calm
+  if (playing || $('deck').hidden || !ev()) return; const c = $('deck'), q = Math.min(1, 900 / Math.max(innerWidth, innerHeight)), w = Math.round(innerWidth * q), h = Math.round(innerHeight * q), same = c.width === w && c.height === h; if (same && (t - deckAt < 50 || still() && deckAt > 0)) return; deckAt = t; if (!same) { c.width = w; c.height = h; } fest.dress(c.getContext('2d'), w, h, still() ? 40 : t / 1000 + 40, ev().e);
+}
+/* the holiday window */
+let tick0; function openFest() {
+  const n = ev(), f = purse(); if (!n) return; const e = n.e, got = f.days.includes(today()); $('ft').firstChild.textContent = e.name; $('fpurse').textContent = many(f.n, e.one, e.many); $('fline').textContent = e.line; $('ftime').textContent = fest.timeLeft(n) + ' left';
+  $('fplay').innerHTML = `${G.runs['f' + n.tag] ? 'Continue the' : 'Play the'} holiday loft<small>${got ? `20 coins, and every ribbon counts` : `Today's gift: 50 coins and 10 ${e.many}`}</small>`;
+  $('ftasks').innerHTML = fest.TASKS.map(([k, need, pay, text]) => { const v = Math.min(need, f.did[k] || 0), ok = f.paid.includes(k); return `<li class="${ok ? 'ok' : ''}"><div>${text(need)}<i><b style="width:${v / need * 100}%"></b></i></div><span>${ok ? 'Done' : `${v} of ${need}<br>+${pay}`}</span></li>`; }).join('');
+  $('fsoon').innerHTML = fest.comingUp().slice(0, 4).map(x => `<li><b>${x.e.name}</b> ${x.a.toLocaleDateString('en-US', { month: 'long', day: 'numeric' })}</li>`).join('');
+  const g = $('fpic').getContext('2d'); $('fpic').width = 640; $('fpic').height = 150; g.fillStyle = e.base; g.fillRect(0, 0, 640, 150); fest.dress(g, 640, 150, 47, e); [-2, -1, 0, 1, 2].forEach(i => fest.motif(g, e.kind, 320 + i * 112, 86 + Math.abs(i) * 9, 40 - Math.abs(i) * 7, e.col[(i + 6) % 4], i * .12));
+  if (!$('festd').open) { $('festd').showModal(); $('festd').scrollTop = 0; } clearInterval(tick0); tick0 = setInterval(() => { const m = ev(); if (!$('festd').open || !m || m.tag !== n.tag) { clearInterval(tick0); if ($('festd').open) { $('festd').close(); home(); } return; } $('ftime').textContent = fest.timeLeft(m) + ' left'; }, 1000);
+}
+$('party').onclick = openFest; $('fplay').onclick = () => { $('festd').close(); start('f'); }; $('fshelf').onclick = () => { $('festd').close(); openShop('ev'); };
 $('play').onclick = () => start(next()); $('endless').onclick = () => start('e'); $('daily').onclick = () => start('t');
 
 /* ---- playing ---- */
-const TIPS = { first: 'Tap a column to drop your block. Three touching in one color pop.', slide: 'Tap an arrow to slide your block in. Three touching in one color pop.', two: 'Blocks come in over the two front sides only. Plan around what you can reach.', push: 'If the edge is taken, your block pushes the row back. With no room to push, it squeezes in underneath.', s: 'A spring block! It shoves under the first cube it runs into and lifts the stack.', i: 'An ink pot! It turns every block it touches into its own color.', m: 'A comet! It smashes the first three blocks in its way.', d: 'An eclipse block has two colors. It pops with either one.', turn: 'Drag the loft to see around it, or use the turn buttons.', p: 'Pop blocks beside a parcel to open it.', b: 'Bells ring when they reach the floor. Clear the blocks under them.', w: 'Pop beside a wrapped block to free it.', x: 'A popper! It clears the color blocks all around it.', r: 'A rainbow! It pops every color it touches.', e: 'Keep the loft from filling up. New blocks keep arriving, faster and faster.' };
+const TIPS = { first: 'Tap a column to drop your block. Three touching in one color pop.', slide: 'Tap an arrow to slide your block in. Three touching in one color pop.', fest: 'Pop the ribboned blocks. Ten ribbons finish the holiday loft.', ribbon: 'Some blocks wear a holiday ribbon. Pop them to collect it.', two: 'Blocks come in over the two front sides only. Plan around what you can reach.', push: 'If the edge is taken, your block pushes the row back. With no room to push, it squeezes in underneath.', s: 'A spring block! It shoves under the first cube it runs into and lifts the stack.', i: 'An ink pot! It turns every block it touches into its own color.', m: 'A comet! It smashes the first three blocks in its way.', d: 'An eclipse block has two colors. It pops with either one.', turn: 'Drag the loft to see around it, or use the turn buttons.', p: 'Pop blocks beside a parcel to open it.', b: 'Bells ring when they reach the floor. Clear the blocks under them.', w: 'Pop beside a wrapped block to free it.', x: 'A popper! It clears the color blocks all around it.', r: 'A rainbow! It pops every color it touches.', e: 'Keep the loft from filling up. New blocks keep arriving, faster and faster.' };
 let sayT; function say(t, ms = 3200) { $('say').textContent = t; $('say').classList.add('on'); clearTimeout(sayT); sayT = setTimeout(() => $('say').classList.remove('on'), ms); }
 const DROPTIPS = { s: 'A spring block! It slips under the top block of a column and lifts it.', m: 'A comet! It smashes the top three blocks of a column.' };
 const tip = k => { if (KINDS[k] && G.hints !== 'off') return false; if (G.told[k]) return false; G.told[k] = 1; say(!L.slide && DROPTIPS[k] || TIPS[k], 6500); return true; };
 function start(n, fresh) {
-  if (busy) return; const day = n === 't', key = today(), id = day ? 't' + key : String(n); let base = n > 300 ? 201 + (n - 301) % 100 : n, turn = 0;
+  if (busy) return; settle(); const party = n === 'f', E = ev(); if (party && !E) return home(); const day = n === 't', key = today(), id = day ? 't' + key : party ? 'f' + E.tag : String(n); let base = n > 300 ? 201 + (n - 301) % 100 : n, turn = 0;
   if (day) { let h = 7; for (const c of key) h = (h * 31 + c.charCodeAt(0)) >>> 0; base = 25 + h % 90; turn = 1 + h % 3; for (const k in G.runs) if (k[0] === 't' && k !== id) delete G.runs[k]; }
+  if (party) { let h = 5; for (const c of E.tag) h = (h * 31 + c.charCodeAt(0)) >>> 0; base = 20 + (h + purse().round * 7) % 60; turn = 1 + purse().round % 3; }
   let old = null; if (!fresh && G.runs[id]) try { old = Loft.load(G.runs[id]); old.ways(old.hand[0]); old.won(); } catch { old = null; delete G.runs[id]; }
-  if (old) L = old; else { const seed = 1 + Math.floor(Math.random() * 1e9); if (n === 'e') L = Loft.endless(seed); else { const [most, alt] = !G.slide ? [DROPS, ALT] : G.sides === 2 ? [TWO_DROPS, TWO_ALT] : [SLIDE_DROPS, SLIDE_ALT]; L = Loft.level(day ? base : n, most[base - 1], alt[base - 1]); if (G.slide && G.sides === 2) L.front(); if (day) { L.mirror(turn); L.daily = key; } L.r = rng(seed); L.n = n; } L.slide = G.slide; }
+  if (old) L = old; else { const seed = 1 + Math.floor(Math.random() * 1e9); if (n === 'e') { L = Loft.endless(seed); if (E) L.tok = 1; } else { const [most, alt] = !G.slide ? [DROPS, ALT] : G.sides === 2 ? [TWO_DROPS, TWO_ALT] : [SLIDE_DROPS, SLIDE_ALT]; L = Loft.level(day || party ? base : n, party ? FEST_DROPS[!G.slide ? 'drop' : G.sides === 2 ? 'two' : 'slide'][base - 20] : most[base - 1], alt[base - 1]); if (G.slide && G.sides === 2) L.front(); if (party) { L.festival((base - 19) * 53 + 9); L.mirror(turn); L.fest = E.tag; } else if (E) L.ribbons(5, seed); if (day) { L.mirror(turn); L.daily = key; } L.r = rng(seed); L.n = n; } L.slide = G.slide; }
   $('news').hidden = true; L.sides = G.sides; L.slide = G.slide; // a level already begun follows the chosen play style too
   L.used ||= {}; const lent = !old && !L.endless ? Math.min(9, 3 * Math.floor((G.fails[n] || 0) / 3)) : 0; if (lent) { L.left += lent; L.start += lent; }
-  L.film = true; L.id = id; armed = null; rest(); past = []; queued = null; hinted = false; sel = Math.max(0, L.hand.findIndex(Boolean)); tool = null; playing = true; $('home').hidden = true; $('hud').hidden = false; $('say').classList.remove('on');
-  $('lvt').textContent = L.endless ? 'endless score' : day ? "today's score" : `level ${n}, score`; calmAgain(); $('left').hidden = L.endless; board.yaw = Math.PI / 4; level(); hud(); board.show(L); measure();
+  if (!old && G.fest?.took) delete G.fest.took[id];
+  $('deck').hidden = true; L.film = true; L.id = id; armed = null; rest(); past = []; queued = null; hinted = false; sel = Math.max(0, L.hand.findIndex(Boolean)); tool = null; playing = true; $('home').hidden = true; $('hud').hidden = false; $('say').classList.remove('on');
+  $('lvt').textContent = L.endless ? 'endless score' : day ? "today's score" : party ? 'holiday score' : `level ${n}, score`; calmAgain(); $('left').hidden = L.endless; board.yaw = Math.PI / 4; level(); hud(); board.show(L); measure();
   if (L.slide && tip('slide')) ; else if (['s', 'i', 'm'].some(k => L.hand.some(b => b?.k === k) && tip(k))) ; else if (L.slide && L.sides === 2 && tip('two')) ; else if (L.slide && tip('push')) ; else if (L.endless) tip('e'); else if (!(!L.slide && tip('first')) && !(n !== 1 && tip('turn'))) for (const k of ['p', 'b', 'w', 'd']) if (L.cols.some(c => c && c.s.some(b => b.k === k)) && tip(k)) break;
+  if (L.goals[0]?.k === 't') tip('fest'); else if (E && !old && L.cols.some(c => c && c.s.some(b => b.t))) tip('ribbon');
   if (lent) say(`This one is tricky. Here are ${lent} extra blocks to help.`, 6000);
   if (L.over()) finish();
 }
@@ -107,6 +149,11 @@ function bar() {
   const show = [...new Set(ks)].filter(wants).slice(0, 3); $('bar').hidden = !show.length; const id = show.join('') + G.slide; if (bar.id === id) return; bar.id = id;
   $('bars').innerHTML = show.map(k => `<span><img alt="" src="${sample(k)}"><b>${KINDS[k][0]}</b> ${about(k)}</span>`).join('');
 }
+/* ribbons collected this turn, and the holiday challenges they and the pops count toward. Undo gives nothing twice: L.bows remembers each ribbon */
+function harvest(steps, tied) {
+  const f = purse(); let r = 0, n = 0, chain = 0; for (const s of steps) { if (s.snap) for (const c of s.snap) if (c) for (const q of c) if (q.t) tied.add(q.id); if (s.t === 'pop') { n += s.gone.length; chain = Math.max(chain, s.chain); for (const id of s.gone) if (tied.has(id)) r++; } }
+  L.took = (L.took || 0) + r; const paid = f.took?.[L.id] || 0, more = Math.max(0, L.took - paid); if (more) { f.took = { ...f.took, [L.id]: L.took }; f.n += more; did('ribbon', more); } if (n) did('pop', n); if (chain) did('chain', chain, true); if (more) $('bows').animate?.([{ transform: 'scale(1.35)' }, { transform: 'none' }], 300);
+}
 /* counts what each special block achieved this turn */
 function learn(before, steps) {
   const good = {}; let used = null; for (const s of steps) {
@@ -123,15 +170,15 @@ const moved = () => { if (playing) $('see').hidden = Math.abs(board.zoom - 1) < 
 board.turned = moved;
 $('see').onclick = level;
 function hud(goals = L.goals) { bar();
-  $('score').textContent = num(L.score); leftNow(); $('left').classList.toggle('low', !L.endless && L.left <= 3); $('goals').hidden = L.endless;
+  $('bows').hidden = !ev(); if (ev()) $('bows').innerHTML = `<img alt="" src="${evPic(ev().e)}"><b>${purse().n}</b>`; $('score').textContent = num(L.score); leftNow(); $('left').classList.toggle('low', !L.endless && L.left <= 3); $('goals').hidden = L.endless;
   const was = [...$('goals').children].map(e => e.dataset.n);
-  $('goals').innerHTML = goals.map((g, i) => `<button data-g="${i}" aria-label="Show ${{ c: 'these blocks', p: 'the parcels', b: 'the bells' }[g.k]}, ${Math.max(0, g.n)} to go" class="goal${g.n <= 0 ? ' done' : was[i] !== undefined && +was[i] !== g.n ? ' hit' : ''}" data-n="${g.n}"><img alt="${{ c: 'blocks like this', p: 'parcels', b: 'bells' }[g.k]}" src="${face([{ k: g.k, c: g.c || 0, hp: 1 }])}">${g.n > 0 ? g.n : '✓'}</button>`).join('');
+  $('goals').innerHTML = goals.map((g, i) => `<button data-g="${i}" aria-label="Show ${{ c: 'these blocks', p: 'the parcels', b: 'the bells', t: 'the ribbons' }[g.k]}, ${Math.max(0, g.n)} to go" class="goal${g.n <= 0 ? ' done' : was[i] !== undefined && +was[i] !== g.n ? ' hit' : ''}" data-n="${g.n}"><img alt="${{ c: 'blocks like this', p: 'parcels', b: 'bells', t: 'ribbons' }[g.k]}" src="${face([g.k === 't' ? { k: 'c', c: 0, t: 1 } : { k: g.k, c: g.c || 0, hp: 1 }])}">${g.n > 0 ? g.n : '✓'}</button>`).join('');
   $('hand').innerHTML = L.hand.map((b, i) => `<button data-h="${i}" aria-pressed="${i === sel}" aria-label="Block ${i + 1}${b ? { s: ', spring', i: ', ink pot', m: ', comet', x: ', popper', r: ', rainbow' }[b.k] || '' : ''}">${b ? `<img alt="" src="${face([b])}">` : ''}</button>`).join('') + (L.next ? `<div id="next" role="img" aria-label="Next block"><span>next</span><img alt="" src="${face([L.next])}"></div>` : '');
   $('tools').querySelectorAll('button').forEach(b => { const t = b.dataset.tool; b.disabled = G.coins < price(t) || t === 'undo' && !past.length; b.querySelector('small').textContent = price(t) ? price(t) + ' coins' : 'Free'; b.setAttribute('aria-pressed', tool === t); }); 
 }
 /* the first Hint and the first Undo of every level are free */
 const price = t => (t === 'hint' || t === 'undo') && !L.used?.[t] ? 0 : PRICE[t];
-$('goals').onclick = e => { const g = L.goals[e.target.closest('[data-g]')?.dataset.g]; if (!g || busy) return; board.halo(L.cols.flatMap(c => c ? c.s.filter(b => g.k !== 'c' ? b.k === g.k : b.k !== 'p' && b.k !== 'b' && (b.c === g.c || b.k === 'd' && b.c2 === g.c)).map(b => b.id) : [])); clearTimeout(board.seek); board.seek = setTimeout(() => { if (!busy && !board.ghost) board.halo(null); }, 1800); };
+$('goals').onclick = e => { const g = L.goals[e.target.closest('[data-g]')?.dataset.g]; if (!g || busy) return; board.halo(L.cols.flatMap(c => c ? c.s.filter(b => g.k === 't' ? b.t : g.k !== 'c' ? b.k === g.k : b.k !== 'p' && b.k !== 'b' && (b.c === g.c || b.k === 'd' && b.c2 === g.c)).map(b => b.id) : [])); clearTimeout(board.seek); board.seek = setTimeout(() => { if (!busy && !board.ghost) board.halo(null); }, 1800); };
 /* what the aimed move would do */
 board.unaim = () => { $('pops').hidden = true; };
 function foresee(v, h = sel) {
@@ -149,7 +196,7 @@ const tell = (k, s) => {
 };
 const keep = () => { const o = L.save(); delete o.film; G.runs[L.id] = o; save(); };
 async function move(f) { // one turn: play it, act it out, then see where things stand
-  const was = L.save(), boxes = o => o.goals.find(g => g.k === 'p')?.n || 0, b0 = boxes(L), before = new Map(L.cols.flatMap(c => c ? c.s.map(q => [q.id, q.k]) : [])), steps = f(); if (!steps) return false; learn(before, steps); G.rec.parcel += b0 - boxes(L); busy = true; hinted = false; armed = null; board.aim(null); board.hint(null); past.push(was); if (past.length > 12) past.shift(); tool = null; if (!L.won()) keep(); leftNow();
+  const was = L.save(), boxes = o => o.goals.find(g => g.k === 'p')?.n || 0, b0 = boxes(L), before = new Map(L.cols.flatMap(c => c ? c.s.map(q => [q.id, q.k]) : [])), tied = new Set(L.cols.flatMap(c => c ? c.s.filter(q => q.t).map(q => q.id) : [])), steps = f(); if (!steps) return false; learn(before, steps); if (ev()) harvest(steps, tied); G.rec.parcel += b0 - boxes(L); busy = true; hinted = false; armed = null; board.aim(null); board.hint(null); past.push(was); if (past.length > 12) past.shift(); tool = null; if (!L.won()) keep(); leftNow();
   try { await board.act(steps, tell); } finally { busy = false; } if (!L.hand[sel]) sel = L.hand.findIndex(Boolean); hud(); ['x', 'r', 's', 'i', 'm'].some(k => L.hand.some(b => b?.k === k) && tip(k));
   if (L.won() || L.over()) { finish(); return true; }
   // a tap made while things were still moving counts now
@@ -165,13 +212,18 @@ function finish() {
   $('est').innerHTML = '';
   if (L.won()) { delete G.runs[L.id]; G.lost = 0; delete G.fails[L.n]; } else if (!L.endless) { G.lost++; G.fails[L.n] = (G.fails[L.n] || 0) + 1; }
   const more = Math.ceil(L.start * (stars(L) === 1 ? .12 : .3)) - L.left, star = L.won() && stars(L) < 3 ? ` ${many(more, 'more block', 'more blocks')} to spare would earn another star.` : '';
+  let gift = ''; if (L.won() && ev()) { did('win', 1); if (stars(L) === 3) did('gold', 1); gift = L.took ? ` You also collected ${many(L.took, 'ribbon')}.` : ''; }
+  if (L.won() && L.fest) {
+    const n = ev(), f = n?.tag === L.fest ? purse() : null, st = stars(L), first = f && !f.days.includes(today()), pay = first ? 50 : 20; G.coins += pay; if (f) { f.round++; if (first) { f.days.push(today()); f.n += 10; G.treats++; did('days', 1); } } const up = earnPoints(L.score); save(); snd.key('win'); board.cheer(); celebrate(n ? fest.id(n.e, 'cel') : G.cel);
+    $('et').textContent = 'Holiday loft complete'; $('est').innerHTML = medals(st); $('ep').textContent = `${first ? `Today's gift: 50 coins and 10 ${n.e.many}.` : `You earned ${pay} coins.`}${gift}${up}`; $('eb').replaceChildren(b('Menu', home), b('Holiday shelf', () => { home(); openShop('ev'); }), b('Another one', () => start('f', true), true)); return up1(still() ? 200 : 2600, st);
+  }
   if (L.won() && L.daily) {
     const first = G.day !== L.daily, st = stars(L), pay = first ? DAYPAY : 3; if (first) { G.day = L.daily; G.rec.days++; } G.coins += pay; const up = earnPoints(L.score); save(); snd.key('win'); board.cheer(); celebrate(G.cel);
-    $('et').textContent = "Today's loft is done"; $('est').innerHTML = medals(st); $('ep').textContent = `${num(L.score)} points with ${many(L.left, 'block')} to spare. You earned ${pay} coins.${up}${star} A new loft comes tomorrow.`; $('eb').replaceChildren(b('Play it again', () => start('t', true)), b('Menu', home, true)); return up1(still() ? 200 : 2300, st);
+    $('et').textContent = "Today's loft is done"; $('est').innerHTML = medals(st); $('ep').textContent = `${num(L.score)} points with ${many(L.left, 'block')} to spare. You earned ${pay} coins.${gift}${up}${star} A new loft comes tomorrow.`; $('eb').replaceChildren(b('Play it again', () => start('t', true)), b('Menu', home, true)); return up1(still() ? 200 : 2300, st);
   }
   if (L.won()) {
     const n = L.n, st = stars(L), old = G.best[n] || 0, pay = old ? Math.max(3, (st - old) * 10) : 20 + st * 10; G.coins += pay; G.best[n] = Math.max(old, st); const top = G.top[n] && L.score > G.top[n] ? ' That is your best score here.' : ''; G.top[n] = Math.max(G.top[n] || 0, L.score); const up = earnPoints(L.score); save(); snd.key('win'); board.cheer(); celebrate(G.cel);
-    $('et').textContent = `Level ${n} complete`; $('est').innerHTML = medals(st); $('ep').textContent = `${num(L.score)} points with ${many(L.left, 'block')} to spare. You earned ${pay} coins.${up}${top}${star}`;
+    $('et').textContent = `Level ${n} complete`; $('est').innerHTML = medals(st); $('ep').textContent = `${num(L.score)} points with ${many(L.left, 'block')} to spare. You earned ${pay} coins.${gift}${up}${top}${star}`;
     $('eb').replaceChildren(b('Menu', home), b('Replay', () => start(n, true)), b(`Level ${n + 1}`, () => start(n + 1), true)); return up1(still() ? 200 : 2300, st);
   }
   snd.key('lose');
@@ -182,7 +234,7 @@ function finish() {
   const full = L.stuck(), n = L.n, buttons = [b('Menu', () => { delete G.runs[L.id]; save(); home(); }), b('Try again', () => start(n, true), G.coins < 25)];
   if (!full) { const x = b('5 more blocks, 25 coins', () => { G.coins -= 25; L.left += 5; past = []; keep(); hud(); }, true); x.disabled = G.coins < 25; buttons.push(x); }
   else if (past.length) { const x = b(price('undo') ? 'Undo, 10 coins' : 'Undo, free', () => useUndo(), true); x.disabled = G.coins < price('undo'); buttons.push(x); }
-  $('et').textContent = full ? 'No row is open' : 'Out of blocks'; const to = L.goals.filter(g => g.n > 0).map(g => g.k === 'c' ? many(g.n, 'block') + ' in the goal color' : many(g.n, g.k === 'p' ? 'parcel' : 'bell')).join(' and ');
+  $('et').textContent = full ? 'No row is open' : 'Out of blocks'; const to = L.goals.filter(g => g.n > 0).map(g => g.k === 'c' ? many(g.n, 'block') + ' in the goal color' : many(g.n, { p: 'parcel', b: 'bell', t: 'ribbon' }[g.k])).join(' and ');
   $('ep').textContent = `Still to go: ${to}. You have ${num(G.coins)} coins.${G.fails[n] % 3 === 0 ? ' Try again and you will get extra blocks.' : ''}`; $('eb').replaceChildren(...buttons); up1(500);
 }
 /* Back or Escape on the results goes to the menu */
@@ -234,7 +286,7 @@ $('again').onclick = () => { if (busy) return; if (!sure) { sure = setTimeout(ca
 $('recs').onclick = () => {
   const k = G.rank, a = needFor(k), z = needFor(k + 1); $('rt').firstChild.textContent = `Rank ${k}`; $('rpts').textContent = `${num(G.pts)} points`;
   $('rbar').firstChild.style.width = Math.min(100, (G.pts - a) / (z - a) * 100) + '%'; $('rnext').textContent = `${num(Math.max(0, z - G.pts))} points to rank ${k + 1}, which pays ${rankPay(k + 1)} coins.`;
-  $('rlist').innerHTML = [['Levels finished', done()], ['Levels with three stars', Object.values(G.best).filter(x => x === 3).length], ['Best endless score', G.high], ["Today's lofts finished", G.rec.days], ['Blocks popped', G.rec.pop], ['Longest chain', G.rec.chain], ['Bells rung', G.rec.bell], ['Parcels opened', G.rec.parcel]].map(([t, v]) => `<li><b>${num(v)}</b>${t}</li>`).join(''); $('recd').showModal();
+  $('rlist').innerHTML = [['Levels finished', done()], ['Levels with three stars', Object.values(G.best).filter(x => x === 3).length], ['Best endless score', G.high], ["Today's lofts finished", G.rec.days], ['Holiday gifts opened', G.treats || 0], ['Blocks popped', G.rec.pop], ['Longest chain', G.rec.chain], ['Bells rung', G.rec.bell], ['Parcels opened', G.rec.parcel]].map(([t, v]) => `<li><b>${num(v)}</b>${t}</li>`).join(''); $('recd').showModal();
 };
 
 /* ---- move progress by code, as in Tilework. Loading only ever adds ---- */
@@ -256,7 +308,8 @@ $('map').onclick = () => { page = Math.floor((next() - 1) / PER); polish = false
 $('grid').onclick = e => { const n = +e.target.closest('button')?.dataset.n; if (n && canPlay(n)) { $('mapd').close(); start(n); } };
 
 /* ---- shop, laid out like Tilework's ---- */
-let tab = 'set'; const listOf = c => c === 'set' ? SETS : CATS[c], kindOf = id => SETS.some(s => s.id === id) ? 'set' : Object.keys(CATS).find(c => CATS[c].some(x => x.id === id));
+let tab = 'set'; const inTab = c => c === 'ev' ? [...SETS, ...Object.values(CATS).flat()].filter(x => x.ev && x.ev === ev()?.e.id) : listOf(c).filter(x => !x.ev || (c === 'set' ? parts(x).every(([, p]) => has(p)) : has(x)));
+const listOf = c => c === 'set' ? SETS : CATS[c], kindOf = id => SETS.some(s => s.id === id) ? 'set' : Object.keys(CATS).find(c => CATS[c].some(x => x.id === id));
 const has = x => !x.price || G.own.includes(x.id), parts = s => Object.entries(s.of).map(([c, id]) => [c, item(c, id)]), setCost = s => Math.ceil(parts(s).filter(([, x]) => !has(x)).reduce((a, [, x]) => a + x.price, 0) * .8 / 5) * 5;
 const costOf = (x, c) => c === 'set' ? setCost(x) : has(x) ? 0 : x.price, inUse = (x, c) => c === 'set' ? parts(x).every(([k, p]) => G[k] === p.id) : G[c] === x.id;
 const trio = [0, 2, 1].map(c => ({ k: 'c', c })), KIND = { bg: 'Background', skin: 'Blocks', snd: 'Sound', pal: 'Colors', cel: 'Win effect' };
@@ -268,21 +321,24 @@ function pic(x, c) {
   return `<span class="pic"${c === 'set' ? ` data-bg="${of.bg}"` : ''}><img alt="" src="${face(list, lookNow(of), c === 'pal' ? 330 : 240, 108)}"></span>`;
 }
 let shown = null;
+/* holiday goods are priced in the holiday's own money */
+const funds = x => x.ev ? purse()?.n || 0 : G.coins, money = (x, n) => x.ev && ev() ? many(n, ev().e.one, ev().e.many) : many(n, 'coin'), onSale = x => !x.ev || x.ev === ev()?.e.id;
 function goods(msg = '') {
-  $('bal').textContent = num(G.coins) + ' coins'; $('shopmsg').textContent = msg; $('tabs').querySelectorAll('button').forEach(b => b.setAttribute('aria-selected', b.dataset.t === tab));
-  const card = x => { const cost = costOf(x, tab), on = !cost && inUse(x, tab); return `<button class="item" data-try="${x.id}" aria-pressed="${x.id === shown}">${pic(x, tab)}<strong>${x.name}</strong><span class="tag${on ? ' on' : cost && G.coins >= cost ? ' can' : ''}">${on ? 'In use' : cost ? num(cost) + ' coins' : 'Yours'}</span></button>`; };
-  const all = listOf(tab), old = all.filter(x => !x.n); $('goods').innerHTML = all.filter(x => x.n).map(card).join('') + (old.length ? `<h3>Classics<small>Lighter themes from the first shop</small></h3>${old.map(card).join('')}` : '');
+  const n = ev(); $('tev').hidden = !n; if (n) $('tev').textContent = n.e.tab; else if (tab === 'ev') tab = 'set'; $('bal').textContent = tab === 'ev' ? many(purse().n, n.e.one, n.e.many) : num(G.coins) + ' coins'; $('shopmsg').textContent = msg; $('tabs').querySelectorAll('button').forEach(b => b.setAttribute('aria-selected', b.dataset.t === tab));
+  const card = x => { const c = kindOf(x.id), cost = costOf(x, c), on = !cost && inUse(x, c); return `<button class="item" data-try="${x.id}" aria-pressed="${x.id === shown}">${pic(x, c)}<strong>${x.name}${tab === 'ev' ? `<em>${c === 'set' ? 'All five, 20% off' : KIND[c]}</em>` : ''}</strong><span class="tag${on ? ' on' : cost && funds(x) >= cost ? ' can' : ''}">${on ? 'In use' : cost ? money(x, cost) : 'Yours'}</span></button>`; };
+  const all = inTab(tab), old = all.filter(x => !x.n && !x.ev), kept = all.filter(x => x.ev); $('goods').innerHTML = (tab === 'ev' ? `<h3>${n.e.name}<small>On the shelf for ${fest.timeLeft(n)}. What you buy is yours for good. Earn ${n.e.many} from ribboned blocks, challenges and the holiday loft.</small></h3>${kept.map(card).join('')}` : '') + all.filter(x => x.n).map(card).join('') + (tab !== 'ev' && kept.length ? `<h3>Holiday keepsakes</h3>${kept.map(card).join('')}` : '') + (old.length ? `<h3>Classics<small>Lighter themes from the first shop</small></h3>${old.map(card).join('')}` : '');
   $('goods').querySelectorAll('[data-bg]').forEach(p => wallpaper(p, item('bg', p.dataset.bg), p.children.length ? .6 : 1, '190px')); if (demo) demo.dirty = true;
 }
 function buy(id) {
   const c = kindOf(id), x = listOf(c).find(x => x.id === id), cost = costOf(x, c); let msg = '';
-  if (cost) { if (G.coins < cost) { snd.key('no'); return $('shopmsg').textContent = `You need ${num(cost - G.coins)} more coins.`; } G.coins -= cost; for (const p of c === 'set' ? parts(x).map(p => p[1]) : [x]) if (!has(p)) G.own.push(p.id); snd.key('coin'); msg = `${x.name} is yours and in use.`; }
+  if (cost) { if (!onSale(x)) return goods('That holiday is over. It will be back next year.'); if (funds(x) < cost) { snd.key('no'); return $('shopmsg').textContent = `You need ${money(x, cost - funds(x))} more.`; } if (x.ev) purse().n -= cost; else G.coins -= cost; for (const p of c === 'set' ? parts(x).map(p => p[1]) : [x]) if (!has(p)) G.own.push(p.id); snd.key('coin'); msg = `${x.name} is yours and in use.`; }
   if (c === 'set') for (const [k, p] of parts(x)) G[k] = p.id; else G[c] = x.id; const y = $('goods').scrollTop; save(); dress(); home(); goods(msg); $('goods').scrollTop = y; label(); if (cost && !still()) celebrate(G.cel, $('mock'));
 }
 /* the item on show at the front of the shop, and its button */
-function label() { const c = kindOf(shown), x = listOf(c).find(x => x.id === shown), of = c === 'set' ? x.of : { [c]: shown }, cost = costOf(x, c), b = $('lbuy'); $('lt').textContent = x.name; b.disabled = !cost && inUse(x, c) || G.coins < cost; b.textContent = !cost ? inUse(x, c) ? 'In use' : 'Use' : G.coins < cost ? `${num(cost - G.coins)} short` : `Buy, ${num(cost)}`; $('mlist').innerHTML = c === 'set' ? Object.keys(KIND).filter(k => k in of).map(k => `<li data-k="${k}">${item(k, of[k]).name}</li>`).join('') : `<li>${KIND[c]}</li>`; $('goods').querySelectorAll('.item').forEach(e => e.setAttribute('aria-pressed', e.dataset.try === shown)); }
+function label() { const c = kindOf(shown), x = listOf(c).find(x => x.id === shown), of = c === 'set' ? x.of : { [c]: shown }, cost = costOf(x, c), b = $('lbuy'); $('lt').textContent = x.name; b.disabled = !cost && inUse(x, c) || funds(x) < cost; b.textContent = !cost ? inUse(x, c) ? 'In use' : 'Use' : funds(x) < cost ? `${num(cost - funds(x))} short` : `Buy, ${num(cost)}`; $('mlist').innerHTML = c === 'set' ? Object.keys(KIND).filter(k => k in of).map(k => `<li data-k="${k}">${item(k, of[k]).name}</li>`).join('') : `<li>${KIND[c]}</li>`; $('goods').querySelectorAll('.item').forEach(e => e.setAttribute('aria-pressed', e.dataset.try === shown)); }
 function peek(id, quiet) { const c = kindOf(id), x = listOf(c).find(x => x.id === id); shown = id; peek.on = { ...G, ...(c === 'set' ? x.of : { [c]: id }) }; peek.c = c; $('shopmsg').textContent = ''; label(); show(quiet); }
-$('shop').onclick = () => { tab = 'set'; shown = SETS[0].id; $('store').showModal(); goods(); $('goods').scrollTop = $('tabs').scrollLeft = 0; peek(shown, true); };
+function openShop(t = 'set') { tab = t; shown = (inTab(t)[0] || SETS[0]).id; $('store').showModal(); goods(); $('goods').scrollTop = $('tabs').scrollLeft = 0; peek(shown, true); if (t === 'ev') $('tev').scrollIntoView({ inline: 'center', block: 'nearest' }); }
+$('shop').onclick = () => openShop();
 $('tabs').onclick = e => { const t = e.target.closest('[data-t]')?.dataset.t; if (t && t !== tab) { tab = t; goods(); $('goods').scrollTop = 0; e.target.closest('[data-t]').scrollIntoView({ inline: 'center', block: 'nearest' }); } };
 $('goods').onclick = e => { const t = e.target.closest('[data-try]')?.dataset.try; if (t) peek(t); };
 
@@ -321,11 +377,11 @@ function celebrate(id, stage, colors = lookNow().hex) {
 
 /* ---- settings ---- */
 const VOL = [[.45, 'Quiet'], [1, 'Normal'], [1.8, 'Loud']], yes = b => b ? 'On' : 'Off';
-function settings() { $('o-sound').textContent = yes(G.sound); $('o-vol').textContent = (VOL.find(v => v[0] === G.vol) || VOL[1])[1]; $('o-signs').textContent = yes(G.signs); $('o-calm').textContent = yes(G.calm); $('o-hints').textContent = { auto: 'When needed', on: 'Always', off: 'Off' }[G.hints] || 'When needed'; $('o-pre').textContent = yes(G.preview); $('o-care').textContent = yes(G.careful); $('o-left').textContent = G.lefty ? 'Left' : 'Right'; $('o-speed').textContent = (PACE.find(v => v[0] === G.speed) || PACE[1])[1]; $('o-style').textContent = !G.slide ? 'Drop in' : G.sides === 2 ? 'Two sides' : 'Four sides'; }
+function settings() { $('o-sound').textContent = yes(G.sound); $('o-vol').textContent = (VOL.find(v => v[0] === G.vol) || VOL[1])[1]; $('o-signs').textContent = yes(G.signs); $('o-calm').textContent = yes(G.calm); $('o-hints').textContent = { auto: 'When needed', on: 'Always', off: 'Off' }[G.hints] || 'When needed'; $('o-fest').textContent = yes(G.festive); $('o-pre').textContent = yes(G.preview); $('o-care').textContent = yes(G.careful); $('o-left').textContent = G.lefty ? 'Left' : 'Right'; $('o-speed').textContent = (PACE.find(v => v[0] === G.speed) || PACE[1])[1]; $('o-style').textContent = !G.slide ? 'Drop in' : G.sides === 2 ? 'Two sides' : 'Four sides'; }
 $('opts').onclick = () => { settings(); if (app) { $('link').value = app.link(); $('lmsg').textContent = !$('newver').hidden ? 'An update is ready on the main menu.' : $('link').value ? '' : 'No link yet. The game works fine without one.'; } $('setd').showModal(); $('setd').scrollTop = 0; };
 const PACE = [[.7, 'Relaxed'], [1, 'Normal'], [1.7, 'Fast']];
 const flip = f => () => { f(); save(); dress(); settings(); snd.tap('down'); };
-$('o-sound').onclick = flip(() => G.sound = !G.sound); $('o-vol').onclick = flip(() => G.vol = VOL[(VOL.findIndex(v => v[0] === G.vol) + 1) % 3][0]); $('o-pre').onclick = flip(() => G.preview = !G.preview); $('o-care').onclick = flip(() => G.careful = !G.careful); $('o-left').onclick = flip(() => G.lefty = !G.lefty); $('o-speed').onclick = flip(() => G.speed = PACE[(PACE.findIndex(v => v[0] === G.speed) + 1) % 3][0]); $('o-style').onclick = flip(() => { if (!G.slide) { G.slide = true; G.sides = 2; } else if (G.sides === 2) G.sides = 4; else G.slide = false; }); $('o-hints').onclick = flip(() => { G.hints = { auto: 'on', on: 'off', off: 'auto' }[G.hints] || 'auto'; if (G.hints === 'auto') G.skill = {}; }); $('o-signs').onclick = flip(() => G.signs = !G.signs); $('o-calm').onclick = flip(() => G.calm = !G.calm);
+$('o-sound').onclick = flip(() => G.sound = !G.sound); $('o-vol').onclick = flip(() => G.vol = VOL[(VOL.findIndex(v => v[0] === G.vol) + 1) % 3][0]); $('o-fest').onclick = flip(() => { G.festive = !G.festive; festive(); }); $('o-pre').onclick = flip(() => G.preview = !G.preview); $('o-care').onclick = flip(() => G.careful = !G.careful); $('o-left').onclick = flip(() => G.lefty = !G.lefty); $('o-speed').onclick = flip(() => G.speed = PACE[(PACE.findIndex(v => v[0] === G.speed) + 1) % 3][0]); $('o-style').onclick = flip(() => { if (!G.slide) { G.slide = true; G.sides = 2; } else if (G.sides === 2) G.sides = 4; else G.slide = false; }); $('o-hints').onclick = flip(() => { G.hints = { auto: 'on', on: 'off', off: 'auto' }[G.hints] || 'auto'; if (G.hints === 'auto') G.skill = {}; }); $('o-signs').onclick = flip(() => G.signs = !G.signs); $('o-calm').onclick = flip(() => G.calm = !G.calm);
 
 /* ---- updates, in the Android app only. The app downloads and checks them; this is just the buttons ---- */
 if (app) {
@@ -340,10 +396,11 @@ window.goBack = () => { const d = [...document.querySelectorAll('dialog[open]')]
 
 document.querySelectorAll('[data-close]').forEach(b => b.onclick = () => b.closest('dialog').close());
 addEventListener('click', e => { if (e.target.closest('button:not([data-tool],[data-h],[data-try],[data-id])')) snd.key(); }, true); addEventListener('pointerup', () => snd.wake());
+let menuTag; setInterval(() => { if (playing || document.hidden || document.querySelector('dialog[open]')) return; const g = ev()?.tag; if (menuTag !== undefined && g !== menuTag) { dress(); home(); } menuTag = g; }, 5000);
 addEventListener('resize', () => { measure(); if (demo && $('store').open) fitDemo(); }); document.addEventListener('visibilitychange', () => { if (document.hidden) { snd.hush(); save(); } });
 gl.addEventListener('webglcontextrestored', () => { board.dirty = board.stale = true; });
 matchMedia('(prefers-reduced-motion:reduce)').addEventListener?.('change', () => { board.calm = still(); });
-window.__t = { get G() { return G; }, set G(v) { G = v; }, get L() { return L; }, get busy() { return busy; }, board, start, home, place: (i, lane = -1, h = sel) => { sel = h; const b = L.hand[h]; place(L.ways(b).find(v => v.i === i && v.lane === lane) || L.wayTo(i, undefined, b) || L.ways(b)[0]); }, dress, save, face, buy, finish };
+window.__t = { ev, purse, did, openFest, openShop, clock0: () => { evAt = 0; }, get G() { return G; }, set G(v) { G = v; }, get L() { return L; }, get busy() { return busy; }, board, start, home, place: (i, lane = -1, h = sel) => { sel = h; const b = L.hand[h]; place(L.ways(b).find(v => v.i === i && v.lane === lane) || L.wayTo(i, undefined, b) || L.ways(b)[0]); }, dress, save, face, buy, finish };
 /* after an update, says so once on the menu until it is tapped or a game is started */
 if (G.ver !== VERSION) { if (G.ver || Object.keys(G.best).length || Object.keys(G.runs).length) { $('news').textContent = `Updated to ${VERSION}. ${NEWS}`; $('news').hidden = false; } G.ver = VERSION; save(); }
 $('news').onclick = () => { $('news').hidden = true; measure(); };
